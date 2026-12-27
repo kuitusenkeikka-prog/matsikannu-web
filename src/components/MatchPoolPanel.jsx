@@ -143,8 +143,8 @@ export default function MatchPoolPanel({
     : 0;
 
   return (
-    <aside className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-[#0b1016] text-slate-100">
-      <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+    <aside className="fixed inset-0 z-40 flex h-dvh min-h-0 w-full flex-col border-l border-white/10 bg-[#0b1016] text-slate-100 sm:relative sm:inset-auto sm:z-auto sm:h-auto sm:w-80 sm:shrink-0">
+      <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-4 py-3">
         <div className="flex items-center gap-2">
           <Users className="h-4 w-4 text-teal-300" />
           <h2 className="text-sm font-semibold text-white">Avoimet matsit</h2>
@@ -162,7 +162,7 @@ export default function MatchPoolPanel({
         </button>
       </div>
 
-      <div className="border-b border-white/10 p-3">
+      <div className="shrink-0 border-b border-white/10 p-3">
         {!formOpen ? (
           <button
             type="button"
@@ -175,7 +175,7 @@ export default function MatchPoolPanel({
         ) : (
           <form
             onSubmit={handleSubmit}
-            className="space-y-2 rounded-xl border border-white/10 bg-[#080c10] p-3"
+            className="max-h-[min(58dvh,34rem)] space-y-2 overflow-y-auto overscroll-contain rounded-xl border border-white/10 bg-[#080c10] p-3"
           >
             <div className="flex flex-wrap gap-2">
               <select
@@ -307,7 +307,7 @@ export default function MatchPoolPanel({
         )}
       </div>
 
-      <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain p-3">
         {matches.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-500">Ei avoimia matseja.</p>
         ) : (
@@ -475,7 +475,7 @@ export default function MatchPoolPanel({
 
       {selectedMatch && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4"
           onClick={() => setSelectedMatchId(null)}
           onKeyDown={(event) => {
             if (event.key === "Escape") setSelectedMatchId(null);
@@ -485,7 +485,7 @@ export default function MatchPoolPanel({
             role="dialog"
             aria-modal="true"
             aria-labelledby="lobby-details-title"
-            className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-white/10 bg-[#0b1016] p-5 text-slate-100 shadow-2xl"
+            className="max-h-[min(92dvh,48rem)] w-full max-w-md space-y-4 overflow-y-auto overscroll-contain rounded-t-2xl border border-white/10 bg-[#0b1016] p-4 text-slate-100 shadow-2xl sm:rounded-2xl sm:p-5"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">

@@ -28,6 +28,22 @@ function formatTime(ts) {
   });
 }
 
+function dedupeConsecutiveRoomJoins(messages) {
+  return messages.filter((message, index) => {
+    const previous = messages[index - 1];
+    const isRoomJoin =
+      message.type === "system" &&
+      typeof message.text === "string" &&
+      / liittyi kanavalle\.?$/i.test(message.text);
+    return (
+      !isRoomJoin ||
+      previous?.type !== "system" ||
+      previous.text !== message.text ||
+      previous.room !== message.room
+    );
+  });
+}
+
 export default function App() {
   const pathname =
     typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
@@ -70,6 +86,9 @@ function IrcWorkspace() {
 
   const dmPeers = [...new Set([...Object.keys(dms || {}), ...(activeDm ? [activeDm] : [])])];
   const activeMessages = activeDm ? dms[activeDm] || [] : ws.messages;
+  const visibleMessages = activeDm
+    ? activeMessages
+    : dedupeConsecutiveRoomJoins(activeMessages);
 
   const currentTopic = activeDm
     ? "Yksityinen keskustelu"
@@ -460,7 +479,7 @@ function IrcWorkspace() {
 
         <main className="flex-1 overflow-y-auto px-5 py-4">
           <div className="space-y-1.5">
-            {activeMessages.map((m) => {
+            {visibleMessages.map((m) => {
               if (m.type === "system") {
                 return (
                   <div key={m.id} className="flex items-baseline gap-3 py-0.5 text-xs text-slate-400">
@@ -531,20 +550,28 @@ function IrcWorkspace() {
       </div>
 
       {poolOpen && (
-        <MatchPoolPanel
-          matches={matches}
-          currentNick={currentNick}
-          onCreateMatch={(p) => !demoMode && ws.addMatch(p)}
-          onJoinMatch={(id) => !demoMode && ws.joinMatch(id)}
-          onLeaveMatch={(id) => !demoMode && ws.leaveMatch(id)}
-          onDeleteMatch={(id) => !demoMode && ws.deleteMatch(id)}
-          onPostInvite={
-            !demoMode && !activeDm && ws.status === "connected"
-              ? handlePostInvite
-              : undefined
-          }
-          onClose={() => setPoolOpen(false)}
-        />
+        <>
+          <button
+            type="button"
+            aria-label="Sulje matsipoolin tausta"
+            onClick={() => setPoolOpen(false)}
+            className="fixed inset-0 z-30 bg-black/65 sm:hidden"
+          />
+          <MatchPoolPanel
+            matches={matches}
+            currentNick={currentNick}
+            onCreateMatch={(p) => !demoMode && ws.addMatch(p)}
+            onJoinMatch={(id) => !demoMode && ws.joinMatch(id)}
+            onLeaveMatch={(id) => !demoMode && ws.leaveMatch(id)}
+            onDeleteMatch={(id) => !demoMode && ws.deleteMatch(id)}
+            onPostInvite={
+              !demoMode && !activeDm && ws.status === "connected"
+                ? handlePostInvite
+                : undefined
+            }
+            onClose={() => setPoolOpen(false)}
+          />
+        </>
       )}
 
       {nickModalOpen && (

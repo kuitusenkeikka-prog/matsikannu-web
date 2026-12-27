@@ -241,7 +241,11 @@ describe('Matsipoolin luonti', () => {
       match.discordUrl,
     );
     expect(within(dialog).getByTitle('Kopioi Discord-linkki')).toBeInTheDocument();
-    expect(dialog).toHaveClass('max-h-[calc(100dvh-2rem)]', 'overflow-y-auto');
+    expect(dialog).toHaveClass(
+      'max-h-[min(92dvh,48rem)]',
+      'overflow-y-auto',
+      'overscroll-contain',
+    );
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Postaa kutsu kanavalle' }));
     expect(onPostInvite).toHaveBeenCalledWith(match);

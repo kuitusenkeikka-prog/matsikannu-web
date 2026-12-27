@@ -107,6 +107,77 @@ describe('App live interactions', () => {
     expect(chatEvent.text).toContain('Discord: https://discord.gg/abc123');
   });
 
+  it('deduplicates consecutive identical room-join lines in the visible log', () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() =>
+      socket.receive({
+        type: 'room_joined',
+        room: '#matsi',
+        history: [
+          {
+            id: 'join-1',
+            type: 'system',
+            room: '#matsi',
+            text: 'jere liittyi kanavalle.',
+            ts: 1,
+          },
+          {
+            id: 'join-2',
+            type: 'system',
+            room: '#matsi',
+            text: 'jere liittyi kanavalle.',
+            ts: 2,
+          },
+          {
+            id: 'join-3',
+            type: 'system',
+            room: '#matsi',
+            text: 'allu liittyi kanavalle.',
+            ts: 3,
+          },
+        ],
+      }),
+    );
+
+    expect(screen.getAllByText('jere liittyi kanavalle.')).toHaveLength(1);
+    expect(screen.getByText('allu liittyi kanavalle.')).toBeInTheDocument();
+  });
+
+  it('keeps invite posting disabled in a direct message', () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    act(() =>
+      socket.receive({
+        type: 'pool',
+        matches: [
+          {
+            id: '1',
+            game: 'CS2',
+            title: 'DM safety check',
+            owner: 'jere',
+            players: 1,
+            maxPlayers: 5,
+            members: ['jere'],
+          },
+        ],
+      }),
+    );
+    act(() => socket.receive({ type: 'dm', from: 'jere', to: 'samu', text: 'Moi' }));
+
+    fireEvent.click(screen.getAllByText('jere', { exact: true })[0]!);
+    fireEvent.click(screen.getByRole('group', { name: 'Avaa aulan tiedot: DM safety check' }));
+    const inviteButton = screen.getByRole('button', { name: 'Postaa kutsu kanavalle' });
+    expect(inviteButton).toBeDisabled();
+    fireEvent.click(inviteButton);
+
+    expect(socket.sent.map((message) => JSON.parse(message)).some((message) => message.type === 'chat'))
+      .toBe(false);
+  });
+
   it('shows unread DM and mention indicators and reconnects manually', () => {
     render(<App />);
     const firstSocket = SocketMock.instances[0]!;

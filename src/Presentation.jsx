@@ -1,334 +1,248 @@
-import { useEffect, useState } from "react";
 import {
-  ArrowLeft,
   ArrowRight,
-  Check,
-  Copy,
   Gamepad2,
-  Hash,
   MessageCircle,
   Mic,
-  Radio,
   ShieldCheck,
   Users,
   Zap,
 } from "lucide-react";
 
-const slides = [
-  { eyebrow: "Aloitus", title: "Hyppää suoraan peliin.", accent: "pelin.", description: "IRC-henkinen chat, reaaliaikainen pelipooli ja Discordin äänikanavat. Löydä peliseura ja siirry suoraan aulaan." },
-  { eyebrow: "Miksi Matsikannu", title: "Vähemmän säätöä.", accent: "Enemmän peliä.", description: "Sovi peli siellä missä porukka jo juttelee. Avoimet matsit, jäsenet ja kutsulinkit löytyvät samasta paikasta." },
-  { eyebrow: "Ominaisuudet", title: "Valitse peli.", accent: "Jaa kutsu.", description: "Valitse peli ja pelimuoto listalta tai lisää oma peli kohdasta Muu. Tarkista Discord-kutsun osoitemuoto ja kopioi linkki." },
-  { eyebrow: "Aulanäkymä", title: "Näe, ketkä", accent: "ovat mukana.", description: "Jäsenlista päivittyy reaaliajassa. Oma nimesi erottuu, ja aulan omistaja näkee jäsenet yhdellä silmäyksellä." },
-  { eyebrow: "Kanavat", title: "Juttele ensin.", accent: "Pelaa sitten.", description: "Aihekohtaiset kanavat pitävät keskustelun järjestyksessä. Mainitse pelikaveri tai avaa yksityinen viesti." },
-  { eyebrow: "Matsipooli", title: "Avoin paikka?", accent: "Löydä tiimi.", description: "Selaa avoimia matseja, näe pelaajamäärä ja liity mukaan. Oman aulan tiedot ja kutsu kulkevat mukana." },
-  { eyebrow: "Kutsut", title: "Yksi linkki.", accent: "Oikea porukka.", description: "Jaa kelvollinen Discord-kutsu ja puhekanavan nimi. Linkit tarkistetaan ennen kuin ne näkyvät aulassa." },
-  { eyebrow: "Aloita", title: "Porukka kasaan.", accent: "Peli käyntiin.", description: "Avaa Matsikannu, valitse kanava ja löydä seuraava peliporukkasi." },
+const features = [
+  {
+    icon: MessageCircle,
+    title: "Juttele kanavilla",
+    description:
+      "Sovi pelit tutussa IRC-henkisessä chatissa ja siirry tarvittaessa yksityisviestiin.",
+  },
+  {
+    icon: Gamepad2,
+    title: "Löydä peliseura",
+    description:
+      "Avaa matsi, kerro pelistä ja pelaajamäärästä tai liity suoraan avoimeen aulaan.",
+  },
+  {
+    icon: Mic,
+    title: "Siirry ääneen",
+    description:
+      "Jaa vahvistettu Discord-kutsu ja puhekanavan nimi samalla, kun porukka kokoontuu.",
+  },
 ];
 
-const games = ["Counter-Strike 2", "VALORANT", "Rocket League", "Apex Legends", "Muu"];
-
-function isValidDiscordInvite(value) {
-  if (!value.trim()) return false;
-  try {
-    const url = new URL(value.trim());
-    if (url.protocol !== "https:" || url.username || url.password || url.port) return false;
-    const host = url.hostname.toLowerCase();
-    return (
-      (host === "discord.gg" && /^\/[A-Za-z0-9_-]+\/?$/.test(url.pathname)) ||
-      ((host === "discord.com" || host === "www.discord.com") &&
-        /^\/invite\/[A-Za-z0-9_-]+\/?$/i.test(url.pathname))
-    );
-  } catch {
-    return false;
-  }
-}
-
-function SectionFrame({ children, page }) {
+function ProductPreview() {
   return (
-    <div className="relative flex min-h-[58vh] flex-col overflow-hidden rounded-xl border border-[#30313e] bg-[#14151f] p-6 sm:min-h-[64vh] sm:p-10 lg:p-12">
+    <div className="relative mx-auto w-full max-w-xl">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-30"
-        style={{
-          backgroundImage: "radial-gradient(#666477 0.7px, transparent 0.7px)",
-          backgroundSize: "18px 18px",
-          maskImage: "linear-gradient(to bottom, black, transparent 85%)",
-        }}
+        className="absolute -inset-8 rounded-[2rem] bg-teal-400/10 blur-3xl"
       />
-      <span aria-hidden="true" className="absolute left-4 top-4 text-xs text-[#8b8b9b]">+</span>
-      <span aria-hidden="true" className="absolute right-4 top-4 text-xs text-[#8b8b9b]">+</span>
-      <div className="relative z-10 flex flex-1 items-center">{children}</div>
-      <div className="relative z-10 mt-8 flex justify-between border-t border-white/10 pt-4 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
-        <span>Matsikannu · Rautalankamalli</span>
-        <span><b className="text-[#ff805e]">{String(page + 1).padStart(2, "0")}</b> / 08</span>
-      </div>
-    </div>
-  );
-}
-
-function Eyebrow({ children }) {
-  return (
-    <span className="inline-flex w-fit items-center gap-2 rounded border border-[#ff805e]/40 bg-[#ff805e]/10 px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.16em] text-[#ff805e]">
-      <span className="h-1.5 w-1.5 rounded-full bg-[#ff805e]" />
-      {children}
-    </span>
-  );
-}
-
-function HeroPreview() {
-  return (
-    <div className="overflow-hidden rounded-xl border border-[#30313e] bg-[#10111a] shadow-2xl">
-      <div className="flex items-center gap-2 border-b border-[#30313e] px-4 py-3">
-        <span className="h-2 w-2 rounded-full bg-[#ff805e]" />
-        <span className="h-2 w-2 rounded-full bg-slate-600" />
-        <span className="h-2 w-2 rounded-full bg-slate-600" />
-        <span className="ml-2 font-mono text-[10px] text-slate-400">matsikannu / pelipooli</span>
-      </div>
-      <div className="grid sm:grid-cols-[1.05fr_1fr]">
-        <div className="space-y-2 border-b border-[#30313e] p-4 sm:border-b-0 sm:border-r">
-          <div className="mb-3 flex items-center justify-between text-xs font-semibold">
-            <span className="flex items-center gap-2"><Gamepad2 className="h-4 w-4 text-[#ff805e]" /> Pelipooli</span>
-            <span className="font-mono text-[10px] text-emerald-300">● LIVE</span>
+      <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0c121a] shadow-2xl shadow-black/40">
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-teal-300" />
+            <span className="text-xs font-semibold text-slate-200">Avoimet matsit</span>
           </div>
-          {[
-            ["CS", "Counter-Strike 2", "Premier", "3/5"],
-            ["V", "VALORANT", "Competitive", "2/5"],
-            ["RL", "Rocket League", "Ranked 2v2", "1/2"],
-          ].map(([icon, game, mode, count], index) => (
-            <div key={game} className={`flex items-center gap-2 rounded-md border p-2 ${index === 0 ? "border-[#ff805e]/50 bg-[#ff805e]/10" : "border-white/10 bg-white/[0.025]"}`}>
-              <span className="grid h-8 w-8 place-items-center rounded bg-white/10 font-mono text-[10px] text-[#ff9a7f]">{icon}</span>
-              <span className="min-w-0 flex-1"><b className="block truncate text-xs">{game}</b><small className="text-slate-400">{mode}</small></span>
-              <b className="font-mono text-[10px] text-[#ff805e]">{count}</b>
+          <span className="rounded-full bg-teal-400/10 px-2.5 py-1 text-[10px] font-medium text-teal-200">
+            3 aulassa
+          </span>
+        </div>
+        <div className="grid gap-3 p-4 sm:grid-cols-[1.1fr_0.9fr] sm:p-5">
+          <article className="rounded-xl border border-teal-300/25 bg-teal-300/[0.06] p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-teal-200">
+                  CS2 · Premier
+                </p>
+                <h2 className="mt-2 text-base font-semibold text-white">Vielä kaksi mukaan</h2>
+              </div>
+              <span className="shrink-0 rounded-md bg-white/[0.06] px-2 py-1 font-mono text-xs text-slate-200">
+                3/5
+              </span>
             </div>
-          ))}
-        </div>
-        <div className="p-4">
-          <div className="mb-4 flex items-center gap-2 text-xs font-semibold"><MessageCircle className="h-4 w-4 text-[#ff805e]" /> # aula</div>
-          <p className="text-[11px] leading-5 text-slate-300"><span className="font-mono text-slate-500">21:04</span> &nbsp;kettu<br />Vielä kaksi Premieriin?</p>
-          <p className="mt-2 text-[11px] leading-5 text-slate-300"><span className="font-mono text-slate-500">21:05</span> &nbsp;<b className="text-emerald-300">sisu</b><br />Joo, tuun äänikanavalle.</p>
-          <div className="mt-3 flex items-center gap-2 rounded-md border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-2 text-[10px] text-emerald-200"><Mic className="h-3.5 w-3.5" /> Discord-äänikanava</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function FeaturePreview() {
-  const [game, setGame] = useState(games[0]);
-  const [customGame, setCustomGame] = useState("");
-  const [mode, setMode] = useState("Premier");
-  const [discordUrl, setDiscordUrl] = useState("https://discord.gg/esimerkki");
-  const validInvite = isValidDiscordInvite(discordUrl);
-
-  return (
-    <div className="rounded-xl border border-[#30313e] bg-[#11121b] p-5 sm:p-6">
-      <p className="mb-4 font-mono text-[10px] uppercase tracking-[0.18em] text-[#ff805e]">Interaktiivinen luonnos</p>
-      <label className="mb-3 block text-xs font-semibold">Peli
-        <select value={game} onChange={(event) => setGame(event.target.value)} className="mt-2 w-full rounded-md border border-[#414352] bg-[#0d0e17] px-3 py-2.5 text-xs text-slate-100">
-          {games.map((item) => <option key={item}>{item}</option>)}
-        </select>
-      </label>
-      {game === "Muu" && (
-        <label className="mb-3 block text-xs font-semibold">Oma peli
-          <input value={customGame} maxLength={16} onChange={(event) => setCustomGame(event.target.value.slice(0, 16))} placeholder="Pelin nimi (enintään 16)" className="mt-2 w-full rounded-md border border-[#414352] bg-[#0d0e17] px-3 py-2.5 text-xs text-slate-100" />
-        </label>
-      )}
-      <label className="mb-3 block text-xs font-semibold">Pelimuoto
-        <select value={mode} onChange={(event) => setMode(event.target.value)} className="mt-2 w-full rounded-md border border-[#414352] bg-[#0d0e17] px-3 py-2.5 text-xs text-slate-100">
-          {["Premier", "Competitive", "Ranked 2v2", "Rento peli"].map((item) => <option key={item}>{item}</option>)}
-        </select>
-      </label>
-      <label className="block text-xs font-semibold">Discord-kutsu
-        <input value={discordUrl} onChange={(event) => setDiscordUrl(event.target.value)} className="mt-2 w-full rounded-md border border-[#414352] bg-[#0d0e17] px-3 py-2.5 text-xs text-slate-100" />
-      </label>
-      <div className="mt-3 flex items-center justify-between gap-3">
-        <span className={`text-xs ${validInvite ? "text-emerald-300" : "text-rose-300"}`}>
-          {validInvite ? "Osoitemuoto kelpaa" : "Tarkista Discord-kutsun muoto"}
-        </span>
-        <button type="button" disabled={!validInvite} onClick={() => void navigator.clipboard?.writeText(discordUrl)} className="inline-flex items-center gap-2 rounded-md border border-[#414352] px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
-          <Copy className="h-3.5 w-3.5" /> Kopioi
-        </button>
-      </div>
-      <p className="mt-4 text-[11px] leading-5 text-slate-400">Tarkistus koskee osoitemuotoa, ei kutsun voimassaoloa.</p>
-    </div>
-  );
-}
-
-function LobbyPreview() {
-  const members = [
-    { nick: "kettu", owner: true },
-    { nick: "sisu" },
-    { nick: "nolla" },
-  ];
-  return (
-    <div className="overflow-hidden rounded-xl border border-[#30313e] bg-[#11121b]">
-      <div className="flex items-center justify-between border-b border-[#30313e] p-5">
-        <div><p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#ff805e]">Esimerkkiaula</p><h3 className="mt-1 text-lg font-semibold">Counter-Strike 2</h3></div>
-        <span className="text-xs text-emerald-300">● Avoin</span>
-      </div>
-      <div className="border-b border-[#30313e] p-5">
-        <p className="mb-3 flex items-center gap-2 text-xs text-slate-400"><Users className="h-3.5 w-3.5" /> Jäsenet · 3/5</p>
-        <div className="space-y-2">
-          {members.map(({ nick, owner }) => (
-            <div key={nick} className={`flex items-center gap-3 rounded-md border px-3 py-2 ${owner ? "border-[#ff805e]/50 bg-[#ff805e]/10" : "border-white/10 bg-white/[0.025]"}`}>
-              <span className="grid h-7 w-7 place-items-center rounded bg-white/10 font-mono text-xs">{nick[0].toUpperCase()}</span>
-              <span className="flex-1 text-xs font-semibold">{nick}</span>
-              {owner ? <span className="text-[10px] text-[#ff805e]">Sinä · omistaja</span> : <span className="text-[10px] text-slate-500">Mukana</span>}
+            <p className="mt-2 text-xs leading-5 text-slate-400">
+              Ilta-matsi, rento meno. Puhekanava löytyy aulasta.
+            </p>
+            <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3">
+              <div className="flex -space-x-2" aria-label="Mukana kettu, sisu ja nolla">
+                {["K", "S", "N"].map((initial, index) => (
+                  <span
+                    key={initial}
+                    className={`grid h-7 w-7 place-items-center rounded-full border-2 border-[#101720] text-[10px] font-bold ${
+                      index === 0
+                        ? "bg-teal-300 text-slate-950"
+                        : "bg-slate-700 text-slate-100"
+                    }`}
+                  >
+                    {initial}
+                  </span>
+                ))}
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-lg bg-teal-300 px-3 py-1.5 text-[11px] font-semibold text-slate-950">
+                Liity <ArrowRight className="h-3 w-3" />
+              </span>
             </div>
-          ))}
-        </div>
-      </div>
-      <div className="flex flex-wrap gap-3 p-5">
-        <span className="rounded-md border border-[#414352] px-3 py-2 text-xs font-semibold">Sulje aula</span>
-        <span className="px-3 py-2 text-xs font-semibold text-[#ff805e]">Palauta esimerkki</span>
-      </div>
-    </div>
-  );
-}
-
-function SlideContent({ page }) {
-  if (page === 0) {
-    return (
-      <div className="grid w-full items-center gap-10 lg:grid-cols-[0.95fr_1.05fr]">
-        <div>
-          <Eyebrow>IRC-henkinen peliaula</Eyebrow>
-          <h1 className="mt-6 text-5xl font-bold leading-[0.98] tracking-[-0.06em] text-[#f4f0e9] sm:text-7xl xl:text-8xl">Hyppää<br />suoraan<br /><span className="text-[#ff805e]">peliin.</span></h1>
-          <p className="mt-5 max-w-md text-sm leading-7 text-slate-300 sm:text-base">{slides[page].description}</p>
-          <div className="mt-6 flex flex-wrap gap-3">
-            <a href="/" className="inline-flex items-center gap-2 rounded-md bg-[#ff805e] px-4 py-3 text-xs font-bold text-[#1b1415] hover:bg-[#ff967b]">Avaa Matsikannu <ArrowRight className="h-4 w-4" /></a>
-            <a href="#esittely" onClick={(event) => { event.preventDefault(); window.dispatchEvent(new CustomEvent("presentation-slide", { detail: 5 })); }} className="inline-flex items-center gap-2 rounded-md border border-[#414352] px-4 py-3 text-xs font-semibold text-slate-200 hover:bg-white/5">Katso pelipooli <ArrowRight className="h-4 w-4" /></a>
-          </div>
-        </div>
-        <div>
-          <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">Käyttöliittymäluonnos <span className="float-right text-[#ff805e]">FIG. 01</span></p>
-          <HeroPreview />
-          <p className="mt-3 flex justify-between font-mono text-[10px] uppercase tracking-[0.15em] text-slate-400"><span>Pelipooli + IRC-henkinen chat</span><span className="text-[#ff805e]">[ 01 ]</span></p>
-        </div>
-      </div>
-    );
-  }
-
-  if (page === 2) {
-    return (
-      <div className="grid w-full items-center gap-10 lg:grid-cols-[0.9fr_1.1fr]">
-        <div><Eyebrow>{slides[page].eyebrow}</Eyebrow><h2 className="mt-6 text-5xl font-bold leading-[0.98] tracking-[-0.06em] sm:text-7xl">{slides[page].title}<br /><span className="text-[#ff805e]">{slides[page].accent}</span></h2><p className="mt-5 max-w-md text-sm leading-7 text-slate-300">{slides[page].description}</p></div>
-        <FeaturePreview />
-      </div>
-    );
-  }
-
-  if (page === 3) {
-    return (
-      <div className="grid w-full items-center gap-10 lg:grid-cols-[0.95fr_1.05fr]">
-        <div><Eyebrow>{slides[page].eyebrow}</Eyebrow><h2 className="mt-6 text-5xl font-bold leading-[0.98] tracking-[-0.06em] sm:text-7xl">{slides[page].title}<br /><span className="text-[#ff805e]">{slides[page].accent}</span></h2><p className="mt-5 max-w-md text-sm leading-7 text-slate-300">{slides[page].description}</p></div>
-        <LobbyPreview />
-      </div>
-    );
-  }
-
-  const cards = {
-    1: [
-      [MessageCircle, "IRC-henkinen chat", "Kanavat, aiheet ja yksityisviestit yhdessä näkymässä."],
-      [Gamepad2, "Reaaliaikainen pelipooli", "Näe avoimet pelit ja vapaat paikat yhdellä silmäyksellä."],
-      [Mic, "Ääniaula lähellä", "Jaa Discord-kutsu ja kerro, mistä puhekanavan löytää."],
-    ],
-    4: [
-      [Hash, "#matsi", "Yhteinen olohuone sopimiseen ja kuulumisiin."],
-      [MessageCircle, "Yksityisviestit", "Sovi yksityiskohdat pelikaverin kanssa."],
-      [Radio, "Aihe ja läsnäolijat", "Näe kanavan aihe ja ketkä ovat linjoilla."],
-    ],
-    5: [
-      [Users, "Jäsenet näkyvissä", "Näe montako pelaajaa on jo mukana."],
-      [Gamepad2, "Liity tai luo", "Tee oma matsi tai liity avoimeen porukkaan."],
-      [Zap, "Nopea sopia", "Pelitiedot ja kutsu pysyvät samassa aulassa."],
-    ],
-    6: [
-      [ShieldCheck, "Linkin muoto tarkistetaan", "Vain HTTPS Discord-kutsun osoitemuoto hyväksytään."],
-      [Mic, "Puhekanava mukaan", "Lisää enintään 40 merkin kanavan nimi."],
-      [Copy, "Helppo jakaa", "Kopioi kutsu tai postaa yhteenveto kanavalle."],
-    ],
-    7: [
-      [Users, "Löydä peliseura", "Valitse pelikanava ja katso avoimet aulat."],
-      [MessageCircle, "Tervehdi porukkaa", "Kirjoita kanavalle tai avaa DM."],
-      [Gamepad2, "Liity peliin", "Hyppää mukaan ja siirtykää ääneen."],
-    ],
-  }[page] || [];
-
-  return (
-    <div className="grid w-full items-center gap-10 lg:grid-cols-[0.9fr_1.1fr]">
-      <div>
-        <Eyebrow>{slides[page].eyebrow}</Eyebrow>
-        <h2 className="mt-6 text-5xl font-bold leading-[0.98] tracking-[-0.06em] sm:text-7xl">{slides[page].title}<br /><span className="text-[#ff805e]">{slides[page].accent}</span></h2>
-        <p className="mt-5 max-w-md text-sm leading-7 text-slate-300">{slides[page].description}</p>
-        {page === 7 && <a href="/" className="mt-6 inline-flex items-center gap-2 rounded-md bg-[#ff805e] px-4 py-3 text-xs font-bold text-[#1b1415] hover:bg-[#ff967b]">Avaa Matsikannu <ArrowRight className="h-4 w-4" /></a>}
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {cards.map(([Icon, title, description]) => (
-          <article key={title} className="rounded-lg border border-[#30313e] bg-[#11121b] p-5">
-            <Icon className="h-5 w-5 text-[#ff805e]" />
-            <h3 className="mt-4 text-sm font-semibold text-slate-100">{title}</h3>
-            <p className="mt-2 text-xs leading-5 text-slate-400">{description}</p>
-            {page === 7 && <Check className="mt-4 h-4 w-4 text-emerald-300" />}
           </article>
-        ))}
+          <div className="flex flex-col gap-3">
+            <article className="flex-1 rounded-xl border border-white/10 bg-white/[0.025] p-4">
+              <p className="flex items-center gap-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+                <MessageCircle className="h-3.5 w-3.5 text-teal-200" />
+                #matsi
+              </p>
+              <p className="mt-3 text-xs leading-5 text-slate-200">
+                <span className="font-semibold text-teal-200">sisu</span>
+                <br />
+                Joo, tulen mukaan!
+              </p>
+            </article>
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.025] px-3 py-2.5 text-[11px] text-slate-300">
+              <Mic className="h-3.5 w-3.5 text-teal-200" />
+              <span>Discord-ääni valmiina</span>
+              <span className="ml-auto h-1.5 w-1.5 rounded-full bg-emerald-300" />
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 border-t border-white/10 px-4 py-3 text-[10px] text-slate-500 sm:px-5">
+          <ShieldCheck className="h-3.5 w-3.5 text-teal-300" />
+          Kutsu ja aulan tiedot yhdessä paikassa
+        </div>
       </div>
     </div>
   );
 }
 
 export default function Presentation() {
-  const [page, setPage] = useState(0);
-
-  useEffect(() => {
-    const handleKeyDown = (event) => {
-      if (event.key === "ArrowRight") setPage((current) => Math.min(slides.length - 1, current + 1));
-      if (event.key === "ArrowLeft") setPage((current) => Math.max(0, current - 1));
-    };
-    const handleSlideRequest = (event) => {
-      setPage(Math.max(0, Math.min(slides.length - 1, event.detail)));
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("presentation-slide", handleSlideRequest);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("presentation-slide", handleSlideRequest);
-    };
-  }, []);
-
-  const current = slides[page];
-
   return (
-    <main className="min-h-dvh bg-[#0c0d14] px-4 py-4 text-[#f4f0e9] sm:px-7 sm:py-6 lg:px-10">
-      <header className="mx-auto flex max-w-[1600px] items-center justify-between border-b border-white/10 pb-4">
-        <a href="/esittely" className="flex items-center gap-3 text-sm font-bold text-white">
-          <span className="grid h-8 w-8 place-items-center rounded-md bg-[#ff805e] text-[#211617]"><Zap className="h-4 w-4" /></span>
-          <span>Matsikannu</span>
-          <span className="hidden border-l border-white/15 pl-3 font-mono text-[9px] font-normal uppercase tracking-[0.2em] text-slate-400 sm:inline">Rautalankamalli</span>
+    <main className="relative min-h-dvh overflow-hidden bg-[#080c10] text-slate-100">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[34rem] bg-[radial-gradient(ellipse_at_72%_8%,rgba(20,184,166,0.16),transparent_58%)]"
+      />
+      <header className="relative mx-auto flex max-w-7xl items-center justify-between gap-4 px-5 py-5 sm:px-8 lg:px-10">
+        <a href="/esittely" className="flex items-center gap-2.5 font-semibold text-white">
+          <span className="grid h-9 w-9 place-items-center rounded-xl bg-teal-300 text-slate-950">
+            <Zap className="h-4 w-4" />
+          </span>
+          Matsikannu
         </a>
-        <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-slate-400"><span className="mr-2 text-[#ff805e]">●</span>Landing page / 08 diaa</span>
+        <nav className="hidden items-center gap-7 text-xs text-slate-400 sm:flex">
+          <a href="#ominaisuudet" className="transition hover:text-white">
+            Ominaisuudet
+          </a>
+          <a href="#aloita" className="transition hover:text-white">
+            Näin aloitat
+          </a>
+        </nav>
+        <a
+          href="/"
+          className="inline-flex items-center gap-2 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-teal-300/40 hover:bg-teal-300/10"
+        >
+          Takaisin sovellukseen
+          <ArrowRight className="h-3.5 w-3.5" />
+        </a>
       </header>
 
-      <div className="mx-auto mt-6 flex max-w-[1600px] items-center justify-between font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
-        <span><b className="text-[#ff805e]">{String(page + 1).padStart(2, "0")}</b><span className="mx-2 text-slate-600">—</span>{current.eyebrow}</span>
-        <a href="/" className="hover:text-[#ff805e]">Matsikannu / Esitys</a>
-      </div>
-
-      <div id="esittely" className="mx-auto mt-3 max-w-[1600px]">
-        <SectionFrame page={page}><SlideContent page={page} /></SectionFrame>
-      </div>
-
-      <nav aria-label="Esittelyn sivut" className="mx-auto mt-5 flex max-w-[1600px] items-center justify-between gap-4">
-        <div className="flex items-center gap-1.5">
-          {slides.map((slide, index) => (
-            <button key={slide.eyebrow} type="button" aria-label={`Siirry diaan ${index + 1}: ${slide.eyebrow}`} aria-current={page === index ? "step" : undefined} onClick={() => setPage(index)} className={`h-2 rounded-full transition-all ${page === index ? "w-7 bg-[#ff805e]" : "w-2 bg-slate-700 hover:bg-slate-500"}`} />
-          ))}
+      <section className="relative mx-auto grid max-w-7xl items-center gap-12 px-5 pb-16 pt-8 sm:px-8 sm:pb-20 sm:pt-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16 lg:px-10 lg:pb-28 lg:pt-16">
+        <div className="max-w-2xl">
+          <p className="inline-flex items-center gap-2 rounded-full border border-teal-300/20 bg-teal-300/[0.06] px-3 py-1.5 text-[11px] font-medium text-teal-200">
+            <span className="h-1.5 w-1.5 rounded-full bg-teal-300" />
+            Peliseuraa, ilman turhaa säätöä
+          </p>
+          <h1
+            aria-label="Sovitaan peli. Löydetään porukka."
+            className="mt-6 text-5xl font-bold leading-[1.02] tracking-[-0.055em] text-white sm:text-6xl lg:text-7xl"
+          >
+            Sovitaan peli.
+            <span className="mt-1 block text-teal-300">Löydetään porukka.</span>
+          </h1>
+          <p className="mt-6 max-w-xl text-sm leading-7 text-slate-300 sm:text-base sm:leading-8">
+            Matsikannu yhdistää kanavachatit ja reaaliaikaiset peliaulat. Näet avoimet
+            paikat, liityt mukaan ja siirryt äänelle saman porukan kanssa.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center gap-3">
+            <a
+              href="/"
+              className="inline-flex items-center gap-2 rounded-lg bg-teal-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-teal-200"
+            >
+              Avaa Matsikannu
+              <ArrowRight className="h-4 w-4" />
+            </a>
+            <a
+              href="#ominaisuudet"
+              className="rounded-lg border border-white/15 px-5 py-3 text-sm font-medium text-slate-200 transition hover:bg-white/[0.05]"
+            >
+              Tutustu ominaisuuksiin
+            </a>
+          </div>
+          <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <Users className="h-3.5 w-3.5 text-teal-300" />
+              Aulat päivittyvät livenä
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="h-3.5 w-3.5 text-teal-300" />
+              Kutsulinkit tarkistetaan
+            </span>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <button type="button" disabled={page === 0} onClick={() => setPage((currentPage) => currentPage - 1)} aria-label="Edellinen dia" className="grid h-10 w-10 place-items-center rounded-md border border-[#30313e] text-slate-300 hover:bg-white/5 disabled:opacity-40"><ArrowLeft className="h-4 w-4" /></button>
-          <button type="button" disabled={page === slides.length - 1} onClick={() => setPage((currentPage) => currentPage + 1)} aria-label="Seuraava dia" className="grid h-10 w-10 place-items-center rounded-md border border-[#30313e] text-slate-300 hover:bg-white/5 disabled:opacity-40"><ArrowRight className="h-4 w-4" /></button>
+        <ProductPreview />
+      </section>
+
+      <section
+        id="ominaisuudet"
+        className="relative border-y border-white/[0.07] bg-white/[0.015]"
+      >
+        <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
+          <div className="max-w-2xl">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-teal-300">
+              Kaikki peliporukan ympärillä
+            </p>
+            <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+              Vähemmän etsimistä, enemmän pelaamista.
+            </h2>
+          </div>
+          <div className="mt-9 grid gap-4 md:grid-cols-3">
+            {features.map(({ icon: Icon, title, description }, index) => (
+              <article
+                key={title}
+                className="rounded-2xl border border-white/10 bg-[#0c121a] p-5 transition hover:-translate-y-0.5 hover:border-teal-300/25 sm:p-6"
+              >
+                <span className="grid h-10 w-10 place-items-center rounded-xl bg-teal-300/10 text-teal-200">
+                  <Icon className="h-5 w-5" />
+                </span>
+                <p className="mt-5 font-mono text-[10px] text-slate-600">
+                  0{index + 1}
+                </p>
+                <h3 className="mt-1 text-base font-semibold text-white">{title}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-400">{description}</p>
+              </article>
+            ))}
+          </div>
         </div>
-      </nav>
-      <p className="mx-auto mt-2 max-w-[1600px] text-right font-mono text-[9px] uppercase tracking-[0.16em] text-slate-500">Selaa nuolinäppäimillä</p>
+      </section>
+
+      <section
+        id="aloita"
+        className="relative mx-auto flex max-w-7xl flex-col gap-6 px-5 py-14 sm:px-8 sm:py-16 md:flex-row md:items-center md:justify-between lg:px-10"
+      >
+        <div className="max-w-2xl">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-teal-300">
+            Seuraava matsi alkaa tästä
+          </p>
+          <h2 className="mt-3 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
+            Avaa kanava ja kokoa joukkue.
+          </h2>
+          <p className="mt-2 text-sm leading-6 text-slate-400">
+            Valitse pelikanava, katso avoimet aulat tai luo oma matsi.
+          </p>
+        </div>
+        <a
+          href="/"
+          className="inline-flex w-fit shrink-0 items-center gap-2 rounded-lg bg-teal-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-teal-200"
+        >
+          Takaisin sovellukseen
+          <ArrowRight className="h-4 w-4" />
+        </a>
+      </section>
     </main>
   );
 }
