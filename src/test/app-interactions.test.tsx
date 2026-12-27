@@ -1,0 +1,143 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '@/App.jsx';
+
+class SocketMock {
+  static OPEN = 1;
+  static CLOSED = 3;
+  static instances: SocketMock[] = [];
+
+  readyState = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: (() => void) | null = null;
+  sent: string[] = [];
+
+  constructor(public url: string) {
+    SocketMock.instances.push(this);
+  }
+
+  send(value: string) {
+    this.sent.push(value);
+  }
+
+  close() {
+    this.readyState = SocketMock.CLOSED;
+    this.onclose?.();
+  }
+
+  open() {
+    this.readyState = SocketMock.OPEN;
+    this.onopen?.();
+  }
+
+  receive(message: Record<string, unknown>) {
+    this.onmessage?.({ data: JSON.stringify(message) });
+  }
+}
+
+let originalScrollIntoView: PropertyDescriptor | undefined;
+
+describe('App live interactions', () => {
+  beforeEach(() => {
+    SocketMock.instances = [];
+    vi.stubGlobal('WebSocket', SocketMock);
+    originalScrollIntoView = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'scrollIntoView',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+      configurable: true,
+      value: vi.fn(),
+    });
+  });
+
+  afterEach(() => {
+    if (originalScrollIntoView) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        'scrollIntoView',
+        originalScrollIntoView,
+      );
+    } else {
+      delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView;
+    }
+    vi.unstubAllGlobals();
+  });
+
+  it('posts a lobby summary using the existing chat message', () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    act(() =>
+      socket.receive({
+        type: 'pool',
+        matches: [
+          {
+            id: '1',
+            game: 'Valorant',
+            title: 'Ranked team',
+            note: 'Gold+',
+            owner: 'jere',
+            players: 2,
+            maxPlayers: 5,
+            members: ['jere', 'samu'],
+            discordUrl: 'https://discord.gg/abc123',
+            voiceLabel: 'Lobby 2',
+          },
+        ],
+      }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Avaa aulan tiedot: Ranked team' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Postaa kutsu kanavalle' }));
+
+    const chatEvent = socket.sent
+      .map((message) => JSON.parse(message))
+      .find((message) => message.type === 'chat');
+    expect(chatEvent).toEqual({
+      type: 'chat',
+      text: expect.stringContaining('Valorant: Ranked team'),
+    });
+    expect(chatEvent.text).toContain('2/5 pelaajaa');
+    expect(chatEvent.text).toContain('Mukana: jere, samu');
+    expect(chatEvent.text).toContain('Puhekanava: Lobby 2');
+    expect(chatEvent.text).toContain('Discord: https://discord.gg/abc123');
+  });
+
+  it('shows unread DM and mention indicators and reconnects manually', () => {
+    render(<App />);
+    const firstSocket = SocketMock.instances[0]!;
+    act(() => firstSocket.open());
+    act(() => firstSocket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    act(() =>
+      firstSocket.receive({
+        type: 'dm',
+        from: 'jere',
+        to: 'samu',
+        text: 'Moi',
+      }),
+    );
+    expect(screen.getAllByText('1')).toHaveLength(2);
+
+    fireEvent.click(screen.getByText('jere', { exact: true }));
+    act(() =>
+      firstSocket.receive({
+        type: 'chat',
+        nick: 'allu',
+        room: '#matsi',
+        text: 'Hei @samu!',
+      }),
+    );
+    expect(screen.getByText('@1')).toBeInTheDocument();
+
+    act(() => firstSocket.close());
+    const reconnectButton = screen.getByRole('button', { name: 'Yhdistä uudelleen' });
+    fireEvent.click(reconnectButton);
+    const replacement = SocketMock.instances[1]!;
+    act(() => replacement.open());
+    expect(screen.getByText('Yhdistetty')).toBeInTheDocument();
+  });
+});

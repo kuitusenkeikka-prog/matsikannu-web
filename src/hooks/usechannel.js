@@ -2,12 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const WS_URL = import.meta.env.VITE_WS_URL || "wss://matsikannu-server.onrender.com";
 
+function messageMentionsNick(text, nick) {
+  if (typeof text !== "string" || !nick) return false;
+  const escapedNick = nick.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\w])@${escapedNick}(?=$|[^\\w-])`, "i").test(text);
+}
+
 export default function useChannel(initialRoom = "#matsi") {
   const socketRef = useRef(null);
   const reconnectTimerRef = useRef(null);
+  const connectRef = useRef(null);
   const failedAttemptsRef = useRef(0);
   const roomRef = useRef(initialRoom);
   const nickRef = useRef("");
+  const activeDmRef = useRef(null);
 
   const [status, setStatus] = useState("connecting");
   const [nick, setNick] = useState("");
@@ -17,8 +25,19 @@ export default function useChannel(initialRoom = "#matsi") {
   const [messages, setMessages] = useState([]);
   const [matches, setMatches] = useState([]);
   const [dms, setDms] = useState({});
-  const [activeDm, setActiveDm] = useState(null);
+  const [activeDm, setActiveDmState] = useState(null);
   const [unreadDms, setUnreadDms] = useState({});
+  const [unreadMentions, setUnreadMentions] = useState(0);
+
+  const setActiveDm = useCallback((peer) => {
+    activeDmRef.current = peer;
+    setActiveDmState(peer);
+    if (peer) {
+      setUnreadDms((prev) => ({ ...prev, [peer]: 0 }));
+    } else {
+      setUnreadMentions(0);
+    }
+  }, []);
 
   const appendSystem = useCallback((text, targetRoom) => {
     setMessages((prev) => [
@@ -39,11 +58,12 @@ export default function useChannel(initialRoom = "#matsi") {
 
     const connect = () => {
       if (unmounted) return;
-      setStatus((prev) => (prev === "connected" ? "connecting" : prev));
+      setStatus("connecting");
       const ws = new WebSocket(WS_URL);
       socketRef.current = ws;
 
       ws.onopen = () => {
+        if (unmounted || socketRef.current !== ws) return;
         failedAttemptsRef.current = 0;
         setStatus("connected");
         if (roomRef.current && roomRef.current !== "#matsi") {
@@ -52,6 +72,7 @@ export default function useChannel(initialRoom = "#matsi") {
       };
 
       ws.onmessage = (event) => {
+        if (unmounted || socketRef.current !== ws) return;
         let data;
         try {
           data = JSON.parse(event.data);
@@ -104,7 +125,10 @@ export default function useChannel(initialRoom = "#matsi") {
             [peer]: [...(prev[peer] || []), data],
           }));
 
-          if (data.from?.toLowerCase() !== selfNick) {
+          if (
+            data.from?.toLowerCase() !== selfNick &&
+            activeDmRef.current?.toLowerCase() !== peer.toLowerCase()
+          ) {
             setUnreadDms((prev) => ({
               ...prev,
               [peer]: (prev[peer] || 0) + 1,
@@ -115,11 +139,20 @@ export default function useChannel(initialRoom = "#matsi") {
 
         if (data.type === "chat" || data.type === "system") {
           if (data.room && data.room !== roomRef.current) return;
+          if (
+            data.type === "chat" &&
+            data.nick?.toLowerCase() !== nickRef.current.toLowerCase() &&
+            messageMentionsNick(data.text, nickRef.current) &&
+            (activeDmRef.current || (typeof document !== "undefined" && document.hidden))
+          ) {
+            setUnreadMentions((prev) => prev + 1);
+          }
           setMessages((prev) => [...prev, data]);
         }
       };
 
       ws.onerror = () => {
+        if (unmounted || socketRef.current !== ws) return;
         failedAttemptsRef.current += 1;
         if (failedAttemptsRef.current === 2) {
           appendSystem(
@@ -130,7 +163,8 @@ export default function useChannel(initialRoom = "#matsi") {
       };
 
       ws.onclose = () => {
-        if (unmounted) return;
+        if (unmounted || socketRef.current !== ws) return;
+        socketRef.current = null;
         setStatus("disconnected");
         clearTimeout(reconnectTimerRef.current);
         const delay = Math.min(8000, 1000 * 2 ** Math.min(failedAttemptsRef.current, 3));
@@ -138,10 +172,12 @@ export default function useChannel(initialRoom = "#matsi") {
       };
     };
 
+    connectRef.current = connect;
     connect();
 
     return () => {
       unmounted = true;
+      connectRef.current = null;
       clearTimeout(reconnectTimerRef.current);
       socketRef.current?.close();
     };
@@ -171,7 +207,7 @@ export default function useChannel(initialRoom = "#matsi") {
       setActiveDm(null);
       return sendRaw({ type: "join", room: norm });
     },
-    [sendRaw]
+    [sendRaw, setActiveDm]
   );
   const updateTopic = useCallback(
     (nextTopic) => sendRaw({ type: "topic", topic: nextTopic }),
@@ -179,9 +215,20 @@ export default function useChannel(initialRoom = "#matsi") {
   );
   const sendDm = useCallback((to, text) => sendRaw({ type: "dm", to, text }), [sendRaw]);
 
-  const openDm = useCallback((peer) => {
-    setActiveDm(peer);
-    setUnreadDms((prev) => ({ ...prev, [peer]: 0 }));
+  const openDm = useCallback((peer) => setActiveDm(peer), [setActiveDm]);
+
+  const reconnect = useCallback(() => {
+    const connect = connectRef.current;
+    if (!connect) return;
+
+    clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
+    failedAttemptsRef.current = 0;
+    const previous = socketRef.current;
+    socketRef.current = null;
+    previous?.close();
+    setStatus("connecting");
+    connect();
   }, []);
 
   const addMatch = useCallback((payload) => sendRaw({ type: "pool_add", ...payload }), [sendRaw]);
@@ -200,8 +247,10 @@ export default function useChannel(initialRoom = "#matsi") {
     dms,
     activeDm,
     unreadDms,
+    unreadMentions,
     openDm,
     setActiveDm,
+    reconnect,
     sendChat,
     setNickName,
     joinRoom,

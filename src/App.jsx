@@ -5,6 +5,7 @@ import {
   Lock,
   MessageSquare,
   Plus,
+  RefreshCw,
   Send,
   Settings,
   ShieldCheck,
@@ -46,6 +47,12 @@ export default function App() {
   const matches = demoMode ? [] : ws.matches;
   const dms = demoMode ? {} : ws.dms;
   const unreadDms = demoMode ? {} : ws.unreadDms;
+  const unreadMentions = demoMode ? 0 : ws.unreadMentions;
+  const unreadDmCount = Object.values(unreadDms).reduce(
+    (total, count) => total + (Number(count) || 0),
+    0
+  );
+  const unreadActivityCount = unreadDmCount + unreadMentions;
   const users = demoMode
     ? [
         { nick: "MatsiBot", role: "op" },
@@ -80,6 +87,25 @@ export default function App() {
   const handleOpenDm = (peer) => {
     if (!peer || demoMode) return;
     ws.openDm(peer);
+  };
+
+  const handlePostInvite = (match) => {
+    if (demoMode || ws.status !== "connected") return;
+    const members = Array.isArray(match.members) ? match.members : [];
+    const playerCount =
+      typeof match.players === "number" ? match.players : members.length || 1;
+    const summary = [
+      `🎮 ${match.game}: ${match.title}`,
+      `${playerCount}/${match.maxPlayers || 5} pelaajaa`,
+      `Järjestäjä: ${match.owner}`,
+      match.note ? `Lisätiedot: ${match.note}` : "",
+      members.length ? `Mukana: ${members.join(", ")}` : "",
+      match.voiceLabel ? `Puhekanava: ${match.voiceLabel}` : "",
+      match.discordUrl ? `Discord: ${match.discordUrl}` : "",
+    ]
+      .filter(Boolean)
+      .join(" | ");
+    ws.sendChat(summary);
   };
 
   const handleCloseDm = (peer, e) => {
@@ -153,12 +179,22 @@ export default function App() {
           <button
             type="button"
             onClick={() => activeDm && handleSelectChannel(currentRoom || "#matsi")}
-            className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+            aria-label={
+              unreadActivityCount
+                ? `Kanavat, ${unreadActivityCount} lukematonta viestiä tai mainintaa`
+                : "Kanavat"
+            }
+            className={`relative flex h-10 w-10 items-center justify-center rounded-xl ${
               !activeDm ? "bg-white/10 text-white" : "text-slate-400 hover:bg-white/5"
             }`}
             title="Kanavat"
           >
             <MessageSquare className="h-5 w-5" />
+            {unreadActivityCount > 0 && (
+              <span className="absolute -right-1 -top-1 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                {unreadActivityCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -223,6 +259,16 @@ export default function App() {
               <ShieldCheck className="h-3.5 w-3.5" />
               Esittelytila
             </button>
+            {!demoMode && ws.status === "disconnected" && (
+              <button
+                type="button"
+                onClick={ws.reconnect}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-teal-400/40 bg-teal-500/15 px-2.5 py-1.5 text-xs text-teal-200"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Yhdistä uudelleen
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setPoolOpen((v) => !v)}
@@ -258,6 +304,14 @@ export default function App() {
             >
               <Hash className="h-3.5 w-3.5 opacity-70" />
               {ch.replace(/^#/, "")}
+              {currentRoom === ch && unreadMentions > 0 && (
+                <span
+                  aria-label={`${unreadMentions} lukematonta mainintaa`}
+                  className="rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-slate-950"
+                >
+                  @{unreadMentions}
+                </span>
+              )}
             </button>
           ))}
 
@@ -479,6 +533,9 @@ export default function App() {
           onJoinMatch={(id) => !demoMode && ws.joinMatch(id)}
           onLeaveMatch={(id) => !demoMode && ws.leaveMatch(id)}
           onDeleteMatch={(id) => !demoMode && ws.deleteMatch(id)}
+          onPostInvite={
+            !demoMode && ws.status === "connected" ? handlePostInvite : undefined
+          }
           onClose={() => setPoolOpen(false)}
         />
       )}

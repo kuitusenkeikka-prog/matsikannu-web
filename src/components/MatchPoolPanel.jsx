@@ -1,5 +1,5 @@
 ﻿import { useState } from "react";
-import { Check, Copy, ExternalLink, Plus, Trash2, Users, X } from "lucide-react";
+import { Check, Copy, ExternalLink, Plus, Send, Trash2, Users, X } from "lucide-react";
 
 function extractMembers(match) {
   const raw = Array.isArray(match?.members)
@@ -15,22 +15,39 @@ function extractMembers(match) {
 }
 
 function normalizeDiscordUrl(raw) {
-  const trimmed = (raw || "").trim();
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
   if (!trimmed) return "";
 
   const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   try {
     const url = new URL(withProtocol);
-    if (url.protocol !== "https:") return "";
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port
+    ) {
+      return "";
+    }
     const host = url.hostname.toLowerCase();
+    const isShortInvite =
+      host === "discord.gg" && /^\/[A-Za-z0-9_-]+\/?$/.test(url.pathname);
     const isDiscordInvite =
-      host === "discord.gg" ||
-      ((host === "discord.com" || host === "www.discord.com") &&
-        url.pathname.toLowerCase().startsWith("/invite/"));
-    return isDiscordInvite ? url.toString() : "";
+      (host === "discord.com" || host === "www.discord.com") &&
+      /^\/invite\/[A-Za-z0-9_-]+\/?$/i.test(url.pathname);
+    const isValidInvite = isShortInvite || isDiscordInvite;
+    return isValidInvite ? url.toString() : "";
   } catch {
     return "";
   }
+}
+
+function hasControlCharacters(value) {
+  return [...value].some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 32 || code === 127;
+  });
 }
 
 export default function MatchPoolPanel({
@@ -40,16 +57,20 @@ export default function MatchPoolPanel({
   onJoinMatch,
   onLeaveMatch,
   onDeleteMatch,
+  onPostInvite,
   onClose,
 }) {
   const [formOpen, setFormOpen] = useState(false);
+  const [selectedMatchId, setSelectedMatchId] = useState(null);
   const [game, setGame] = useState("CS2");
+  const [customGame, setCustomGame] = useState("");
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
   const [discordUrl, setDiscordUrl] = useState("");
-  const [voiceLabel, setVoiceLabel] = useState("");
+  const [voicePreset, setVoicePreset] = useState("");
+  const [customVoiceLabel, setCustomVoiceLabel] = useState("");
   const [maxPlayers, setMaxPlayers] = useState(5);
-  const [urlError, setUrlError] = useState("");
+  const [formError, setFormError] = useState("");
   const [copiedId, setCopiedId] = useState(null);
 
   const handleSubmit = (e) => {
@@ -58,24 +79,43 @@ export default function MatchPoolPanel({
 
     const cleanDiscord = normalizeDiscordUrl(discordUrl);
     if (discordUrl.trim() && !cleanDiscord) {
-      setUrlError("Syötä kelvollinen discord.gg/... tai discord.com/invite/... -linkki.");
+      setFormError("Syötä kelvollinen discord.gg/... tai discord.com/invite/... -linkki.");
       return;
     }
 
-    setUrlError("");
+    const cleanGame = game === "Muu" ? customGame.trim() : game;
+    if (!cleanGame) {
+      setFormError("Kirjoita pelin nimi.");
+      return;
+    }
+
+    const cleanVoiceLabel = (voicePreset === "Muu" ? customVoiceLabel : voicePreset).trim();
+    if (
+      cleanVoiceLabel.length > 40 ||
+      hasControlCharacters(cleanVoiceLabel)
+    ) {
+      setFormError("Puhekanavan nimi on virheellinen tai liian pitkä (enintään 40 merkkiä).");
+      return;
+    }
+
+    setFormError("");
     onCreateMatch?.({
-      game: game.trim() || "CS2",
+      game: cleanGame,
       title: title.trim(),
       note: note.trim(),
       discordUrl: cleanDiscord || undefined,
-      voiceLabel: voiceLabel.trim() || undefined,
+      voiceLabel: cleanVoiceLabel || undefined,
       maxPlayers: Number(maxPlayers) || 5,
     });
 
+    setGame("CS2");
+    setCustomGame("");
     setTitle("");
     setNote("");
     setDiscordUrl("");
-    setVoiceLabel("");
+    setVoicePreset("");
+    setCustomVoiceLabel("");
+    setMaxPlayers(5);
     setFormOpen(false);
   };
 
@@ -88,6 +128,17 @@ export default function MatchPoolPanel({
       // Clipboard ei käytettävissä
     }
   };
+
+  const selectedMatch = matches.find((match) => match.id === selectedMatchId);
+  const selectedMembers = selectedMatch ? extractMembers(selectedMatch) : [];
+  const selectedDiscordUrl = selectedMatch
+    ? normalizeDiscordUrl(selectedMatch.discordUrl)
+    : "";
+  const selectedPlayerCount = selectedMatch
+    ? typeof selectedMatch.players === "number"
+      ? selectedMatch.players
+      : selectedMembers.length || 1
+    : 0;
 
   return (
     <aside className="flex w-80 shrink-0 flex-col border-l border-white/10 bg-[#0b1016] text-slate-100">
@@ -124,23 +175,50 @@ export default function MatchPoolPanel({
             onSubmit={handleSubmit}
             className="space-y-2 rounded-xl border border-white/10 bg-[#080c10] p-3"
           >
-            <div className="flex gap-2">
-              <input
-                type="text"
+            <div className="flex flex-wrap gap-2">
+              <select
+                aria-label="Peli"
                 value={game}
-                onChange={(e) => setGame(e.target.value)}
-                placeholder="Peli (CS2, LoL...)"
+                onChange={(e) => {
+                  setGame(e.target.value);
+                  if (formError) setFormError("");
+                }}
                 className="w-24 rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
-                maxLength={16}
-              />
-              <input
-                type="number"
-                min={2}
-                max={16}
+              >
+                {["CS2", "LoL", "Retro", "Valorant", "Rocket League", "Apex", "Muu"].map(
+                  (option) => (
+                    <option value={option} key={option}>
+                      {option}
+                    </option>
+                  ),
+                )}
+              </select>
+              {game === "Muu" && (
+                <input
+                  type="text"
+                  aria-label="Oma peli"
+                  value={customGame}
+                  onChange={(e) => {
+                    setCustomGame(e.target.value);
+                    if (formError) setFormError("");
+                  }}
+                  placeholder="Pelin nimi"
+                  className="w-24 rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
+                  maxLength={16}
+                />
+              )}
+              <select
+                aria-label="Pelaajamäärä"
                 value={maxPlayers}
-                onChange={(e) => setMaxPlayers(e.target.value)}
+                onChange={(e) => setMaxPlayers(Number(e.target.value))}
                 className="w-20 rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
-              />
+              >
+                {[2, 3, 4, 5, 6, 8, 10, 16].map((count) => (
+                  <option value={count} key={count}>
+                    {count}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <input
@@ -166,29 +244,50 @@ export default function MatchPoolPanel({
               value={discordUrl}
               onChange={(e) => {
                 setDiscordUrl(e.target.value);
-                if (urlError) setUrlError("");
+                if (formError) setFormError("");
               }}
               placeholder="Discord-kutsu (https://discord.gg/...)"
               className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
               maxLength={160}
             />
 
-            <input
-              type="text"
-              value={voiceLabel}
-              onChange={(e) => setVoiceLabel(e.target.value)}
-              placeholder="Puhekanava / aula (valinnainen, esim. Lobby 2)"
+            <select
+              aria-label="Puhekanava / aula"
+              value={voicePreset}
+              onChange={(e) => {
+                setVoicePreset(e.target.value);
+                if (formError) setFormError("");
+              }}
               className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
-              maxLength={40}
-            />
+            >
+              {["", "Lobby 1", "Lobby 2", "Puhe 1", "Puhe 2", "Muu"].map((option) => (
+                <option value={option} key={option || "none"}>
+                  {option || "Ei puhekanavaa"}
+                </option>
+              ))}
+            </select>
+            {voicePreset === "Muu" && (
+              <input
+                type="text"
+                aria-label="Oma puhekanava / aula"
+                value={customVoiceLabel}
+                onChange={(e) => {
+                  setCustomVoiceLabel(e.target.value);
+                  if (formError) setFormError("");
+                }}
+                placeholder="Puhekanavan nimi"
+                className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
+                maxLength={40}
+              />
+            )}
 
-            {urlError && <p className="text-[11px] text-rose-300">{urlError}</p>}
+            {formError && <p className="text-[11px] text-rose-300">{formError}</p>}
 
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => {
-                  setUrlError("");
+                  setFormError("");
                   setFormOpen(false);
                 }}
                 className="rounded-lg px-2.5 py-1 text-xs text-slate-400 hover:text-white"
@@ -226,7 +325,23 @@ export default function MatchPoolPanel({
             return (
               <div
                 key={match.id}
-                className="rounded-xl border border-white/10 bg-[#080c10] p-3"
+                role="button"
+                tabIndex={0}
+                aria-label={`Avaa aulan tiedot: ${match.title}`}
+                onClick={(event) => {
+                  if (event.target.closest("button, a")) return;
+                  setSelectedMatchId(match.id);
+                }}
+                onKeyDown={(event) => {
+                  if (
+                    event.target === event.currentTarget &&
+                    (event.key === "Enter" || event.key === " ")
+                  ) {
+                    event.preventDefault();
+                    setSelectedMatchId(match.id);
+                  }
+                }}
+                className="cursor-pointer rounded-xl border border-white/10 bg-[#080c10] p-3 hover:border-teal-400/40 focus:outline-none focus:ring-1 focus:ring-teal-400/40"
               >
                 <div className="flex items-start justify-between gap-2">
                   <span className="rounded bg-teal-500/15 px-2 py-0.5 text-[11px] font-semibold text-teal-200">
@@ -246,6 +361,7 @@ export default function MatchPoolPanel({
                           href={safeDiscordUrl}
                           target="_blank"
                           rel="noopener noreferrer"
+                          onClick={(event) => event.stopPropagation()}
                           className="inline-flex items-center gap-1 rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
                         >
                           Discord
@@ -253,7 +369,10 @@ export default function MatchPoolPanel({
                         </a>
                         <button
                           type="button"
-                          onClick={() => handleCopy(match.id, safeDiscordUrl)}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleCopy(match.id, safeDiscordUrl);
+                          }}
                           className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-white/[0.1]"
                           title="Kopioi Discord-linkki"
                         >
@@ -309,7 +428,10 @@ export default function MatchPoolPanel({
                     {isMember ? (
                       <button
                         type="button"
-                        onClick={() => onLeaveMatch?.(match.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onLeaveMatch?.(match.id);
+                        }}
                         className="rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-xs text-slate-200 hover:bg-white/[0.1]"
                       >
                         Poistu
@@ -318,7 +440,10 @@ export default function MatchPoolPanel({
                       <button
                         type="button"
                         disabled={isFull}
-                        onClick={() => onJoinMatch?.(match.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onJoinMatch?.(match.id);
+                        }}
                         className="rounded-lg bg-teal-500/20 px-2.5 py-1 text-xs font-semibold text-teal-200 hover:bg-teal-500/30 disabled:opacity-40"
                       >
                         Liity
@@ -328,7 +453,10 @@ export default function MatchPoolPanel({
                     {isOwner && (
                       <button
                         type="button"
-                        onClick={() => onDeleteMatch?.(match.id)}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onDeleteMatch?.(match.id);
+                        }}
                         className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/20"
                         title="Poista matsi"
                       >
@@ -342,6 +470,139 @@ export default function MatchPoolPanel({
           })
         )}
       </div>
+
+      {selectedMatch && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={() => setSelectedMatchId(null)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setSelectedMatchId(null);
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="lobby-details-title"
+            className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-[#0b1016] p-5 text-slate-100 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-wide text-teal-300">
+                  {selectedMatch.game || "Peli"}
+                </p>
+                <h2 id="lobby-details-title" className="mt-1 text-lg font-semibold text-white">
+                  {selectedMatch.title}
+                </h2>
+              </div>
+              <button
+                type="button"
+                autoFocus
+                onClick={() => setSelectedMatchId(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-white/10 hover:text-white"
+                aria-label="Sulje aulan tiedot"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {selectedMatch.note && (
+              <p className="text-sm text-slate-300">{selectedMatch.note}</p>
+            )}
+
+            <dl className="grid grid-cols-2 gap-3 text-sm">
+              <div>
+                <dt className="text-xs text-slate-500">Järjestäjä</dt>
+                <dd className="mt-0.5 text-slate-200">{selectedMatch.owner}</dd>
+              </div>
+              <div>
+                <dt className="text-xs text-slate-500">Pelaajia</dt>
+                <dd className="mt-0.5 text-slate-200">
+                  {selectedPlayerCount}/{selectedMatch.maxPlayers || 5}
+                </dd>
+              </div>
+            </dl>
+
+            {selectedMembers.length > 0 && (
+              <div>
+                <h3 className="mb-1.5 text-xs font-medium text-slate-400">Mukana</h3>
+                <div className="flex flex-wrap gap-1.5">
+                  {selectedMembers.map((member) => {
+                    const isSelf = member.toLowerCase() === currentNick.toLowerCase();
+                    return (
+                      <span
+                        key={member}
+                        className={`rounded px-2 py-1 text-xs ${
+                          isSelf
+                            ? "bg-teal-500/20 font-semibold text-teal-200 ring-1 ring-teal-400/30"
+                            : "bg-white/[0.06] text-slate-300"
+                        }`}
+                      >
+                        {member}
+                        {isSelf ? " (sinä)" : ""}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedDiscordUrl ? (
+                <>
+                  <a
+                    href={selectedDiscordUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
+                  >
+                    Discord
+                    <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy(selectedMatch.id, selectedDiscordUrl)}
+                    className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-slate-300 hover:bg-white/[0.1]"
+                    title="Kopioi Discord-linkki"
+                  >
+                    {copiedId === selectedMatch.id ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-300" />
+                        Kopioitu
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        Kopioi
+                      </>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <span className="text-xs text-slate-500">Ei Discord-kutsua</span>
+              )}
+              {selectedMatch.voiceLabel && (
+                <span className="rounded bg-white/[0.05] px-2 py-1 text-xs text-slate-300">
+                  {selectedMatch.voiceLabel}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!onPostInvite}
+              onClick={() => {
+                onPostInvite?.(selectedMatch);
+                setSelectedMatchId(null);
+              }}
+              className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-500 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Send className="h-4 w-4" />
+              Postaa kutsu kanavalle
+            </button>
+          </section>
+        </div>
+      )}
     </aside>
   );
 }

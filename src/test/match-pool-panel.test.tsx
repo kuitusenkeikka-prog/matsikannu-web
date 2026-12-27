@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import MatchPoolPanel from '@/components/MatchPoolPanel';
 
@@ -16,8 +16,8 @@ describe('Matsipoolin luonti', () => {
       { target: { value: 'https://discord.gg/abc123' } },
     );
     fireEvent.change(
-      screen.getByPlaceholderText('Puhekanava / aula (valinnainen, esim. Lobby 2)'),
-      { target: { value: '  Lobby 2  ' } },
+      screen.getByLabelText('Puhekanava / aula'),
+      { target: { value: 'Lobby 2' } },
     );
     fireEvent.click(screen.getByRole('button', { name: 'Luo' }));
 
@@ -28,6 +28,53 @@ describe('Matsipoolin luonti', () => {
       discordUrl: 'https://discord.gg/abc123',
       voiceLabel: 'Lobby 2',
       maxPlayers: 5,
+    });
+  });
+
+  it('offers the requested dropdown choices and submits custom values', () => {
+    const onCreateMatch = vi.fn();
+    render(<MatchPoolPanel onCreateMatch={onCreateMatch} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Uusi matsi/ }));
+    const gameSelect = screen.getByLabelText('Peli') as HTMLSelectElement;
+    const playersSelect = screen.getByLabelText('Pelaajamäärä') as HTMLSelectElement;
+    const voiceSelect = screen.getByLabelText('Puhekanava / aula') as HTMLSelectElement;
+    expect(gameSelect.value).toBe('CS2');
+    expect(Array.from(gameSelect.options, (option) => option.value)).toEqual([
+      'CS2', 'LoL', 'Retro', 'Valorant', 'Rocket League', 'Apex', 'Muu',
+    ]);
+    expect(playersSelect.value).toBe('5');
+    expect(Array.from(playersSelect.options, (option) => option.value)).toEqual([
+      '2', '3', '4', '5', '6', '8', '10', '16',
+    ]);
+    expect(voiceSelect.value).toBe('');
+
+    fireEvent.change(gameSelect, { target: { value: 'Muu' } });
+    fireEvent.change(screen.getByLabelText('Oma peli'), {
+      target: { value: 'Warframe' },
+    });
+    fireEvent.change(playersSelect, { target: { value: '16' } });
+    fireEvent.change(voiceSelect, { target: { value: 'Muu' } });
+    fireEvent.change(screen.getByLabelText('Oma puhekanava / aula'), {
+      target: { value: 'Raid voice' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Matsin otsikko'), {
+      target: { value: 'Avoin peli-ilta' },
+    });
+    expect(screen.getByLabelText('Oma peli')).toHaveAttribute('maxLength', '16');
+    expect(screen.getByLabelText('Oma puhekanava / aula')).toHaveAttribute(
+      'maxLength',
+      '40',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Luo' }));
+
+    expect(onCreateMatch).toHaveBeenCalledWith({
+      game: 'Warframe',
+      title: 'Avoin peli-ilta',
+      note: '',
+      discordUrl: undefined,
+      voiceLabel: 'Raid voice',
+      maxPlayers: 16,
     });
   });
 
@@ -57,13 +104,134 @@ describe('Matsipoolin luonti', () => {
     fireEvent.change(screen.getByPlaceholderText('Matsin otsikko'), {
       target: { value: 'Avoin peli-ilta' },
     });
+    fireEvent.change(screen.getByLabelText('Puhekanava / aula'), {
+      target: { value: 'Muu' },
+    });
     fireEvent.change(
-      screen.getByPlaceholderText('Puhekanava / aula (valinnainen, esim. Lobby 2)'),
+      screen.getByLabelText('Oma puhekanava / aula'),
       { target: { value: 'x'.repeat(41) } },
     );
     fireEvent.submit(screen.getByRole('button', { name: 'Luo' }).closest('form')!);
 
     expect(onCreateMatch).not.toHaveBeenCalled();
     expect(screen.getByText(/enintään 40 merkkiä/)).toBeInTheDocument();
+  });
+
+  it('does not render the Discord URL as duplicate card text', () => {
+    const discordUrl = 'https://discord.gg/abc123';
+    render(
+      <MatchPoolPanel
+        matches={[
+          {
+            id: '1',
+            game: 'CS2',
+            title: 'Avoin peli-ilta',
+            note: '',
+            owner: 'samu',
+            players: 1,
+            maxPlayers: 5,
+            members: ['samu'],
+            discordUrl,
+            voiceLabel: 'Lobby 1',
+          },
+        ]}
+        currentNick="samu"
+      />,
+    );
+
+    expect(screen.getByRole('link', { name: 'Discord' })).toHaveAttribute('href', discordUrl);
+    expect(screen.getByTitle('Kopioi Discord-linkki')).toBeInTheDocument();
+    expect(screen.getByText('Lobby 1')).toBeInTheDocument();
+    expect(screen.queryByText(discordUrl)).not.toBeInTheDocument();
+  });
+
+  it('opens a lobby view with member details and posts the selected invite', () => {
+    const onPostInvite = vi.fn();
+    const match = {
+      id: 'lobby-1',
+      game: 'Valorant',
+      title: 'Ranked team',
+      note: 'Gold+',
+      owner: 'jere',
+      players: 2,
+      maxPlayers: 5,
+      members: ['jere', 'samu'],
+      discordUrl: 'https://discord.gg/abc123',
+      voiceLabel: 'Lobby 2',
+    };
+    render(
+      <MatchPoolPanel
+        matches={[match]}
+        currentNick="samu"
+        onPostInvite={onPostInvite}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Avaa aulan tiedot: Ranked team' }));
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Valorant');
+    expect(dialog).toHaveTextContent('Ranked team');
+    expect(dialog).toHaveTextContent('Gold+');
+    expect(dialog).toHaveTextContent('jere');
+    expect(dialog).toHaveTextContent('2/5');
+    expect(dialog).toHaveTextContent('samu (sinä)');
+    expect(dialog).toHaveTextContent('Lobby 2');
+    expect(within(dialog).getByRole('link', { name: 'Discord' })).toHaveAttribute(
+      'href',
+      match.discordUrl,
+    );
+    expect(within(dialog).getByTitle('Kopioi Discord-linkki')).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Postaa kutsu kanavalle' }));
+    expect(onPostInvite).toHaveBeenCalledWith(match);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('keeps card action buttons from opening the lobby view', () => {
+    const onJoinMatch = vi.fn();
+    const onLeaveMatch = vi.fn();
+    const onDeleteMatch = vi.fn();
+    render(
+      <MatchPoolPanel
+        matches={[
+          {
+            id: 'joinable',
+            game: 'CS2',
+            title: 'Joinable match',
+            owner: 'jere',
+            players: 1,
+            maxPlayers: 5,
+            members: ['jere'],
+            discordUrl: 'https://discord.gg/abc123',
+          },
+          {
+            id: 'owned',
+            game: 'LoL',
+            title: 'My match',
+            owner: 'samu',
+            players: 1,
+            maxPlayers: 5,
+            members: ['samu'],
+          },
+        ]}
+        currentNick="samu"
+        onJoinMatch={onJoinMatch}
+        onLeaveMatch={onLeaveMatch}
+        onDeleteMatch={onDeleteMatch}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Liity' }));
+    expect(onJoinMatch).toHaveBeenCalledWith('joinable');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: 'Discord' }));
+    fireEvent.click(screen.getByTitle('Kopioi Discord-linkki'));
+    fireEvent.click(screen.getByRole('button', { name: 'Poistu' }));
+    fireEvent.click(screen.getByTitle('Poista matsi'));
+
+    expect(onLeaveMatch).toHaveBeenCalledWith('owned');
+    expect(onDeleteMatch).toHaveBeenCalledWith('owned');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });

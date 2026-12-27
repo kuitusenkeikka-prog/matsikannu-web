@@ -43,3 +43,10 @@ body,
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+/* Studio ambient theme tokens */
+:root {
+  --bg-obsidian: #0b0d12;
+  --bg-slate: #141720;
+  --glow-plum: rgba(42, 24, 54, 0.55);
+  --accent-teal: #14b8a6;
+}
