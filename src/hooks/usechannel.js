@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const WS_URL = import.meta.env.VITE_WS_URL || "ws://localhost:8080";
+const WS_URL = import.meta.env.VITE_WS_URL || "wss://matsikannu-server.onrender.com";
 
 export default function useChannel(initialRoom = "#matsi") {
   const socketRef = useRef(null);
