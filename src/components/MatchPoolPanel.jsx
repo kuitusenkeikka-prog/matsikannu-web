@@ -83,11 +83,13 @@ export default function MatchPoolPanel({
       return;
     }
 
-    const cleanGame = game === "Muu" ? customGame.trim() : game;
-    if (!cleanGame) {
-      setFormError("Kirjoita pelin nimi.");
+    const customGameName = customGame.trim();
+    if (game === "Muu" && customGameName.length > 16) {
+      setFormError("Pelin nimi voi sisältää enintään 16 merkkiä.");
       return;
     }
+    const cleanGame =
+      game === "Muu" ? customGameName.slice(0, 16) || "CS2" : game;
 
     const cleanVoiceLabel = (voicePreset === "Muu" ? customVoiceLabel : voicePreset).trim();
     if (
@@ -325,7 +327,7 @@ export default function MatchPoolPanel({
             return (
               <div
                 key={match.id}
-                role="button"
+                role="group"
                 tabIndex={0}
                 aria-label={`Avaa aulan tiedot: ${match.title}`}
                 onClick={(event) => {
@@ -473,7 +475,7 @@ export default function MatchPoolPanel({
 
       {selectedMatch && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
           onClick={() => setSelectedMatchId(null)}
           onKeyDown={(event) => {
             if (event.key === "Escape") setSelectedMatchId(null);
@@ -483,7 +485,7 @@ export default function MatchPoolPanel({
             role="dialog"
             aria-modal="true"
             aria-labelledby="lobby-details-title"
-            className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-[#0b1016] p-5 text-slate-100 shadow-2xl"
+            className="my-auto max-h-[calc(100dvh-2rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-2xl border border-white/10 bg-[#0b1016] p-5 text-slate-100 shadow-2xl"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -592,7 +594,10 @@ export default function MatchPoolPanel({
               type="button"
               disabled={!onPostInvite}
               onClick={() => {
-                onPostInvite?.(selectedMatch);
+                onPostInvite?.({
+                  ...selectedMatch,
+                  discordUrl: selectedDiscordUrl,
+                });
                 setSelectedMatchId(null);
               }}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-teal-500 px-3 py-2 text-sm font-semibold text-slate-950 hover:bg-teal-400 disabled:cursor-not-allowed disabled:opacity-50"

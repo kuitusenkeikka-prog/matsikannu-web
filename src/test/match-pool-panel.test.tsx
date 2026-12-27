@@ -78,6 +78,35 @@ describe('Matsipoolin luonti', () => {
     });
   });
 
+  it('falls back to CS2 for an empty custom game and rejects names over 16 characters', () => {
+    const onCreateMatch = vi.fn();
+    const { rerender } = render(<MatchPoolPanel onCreateMatch={onCreateMatch} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Uusi matsi/ }));
+    fireEvent.change(screen.getByLabelText('Peli'), { target: { value: 'Muu' } });
+    fireEvent.change(screen.getByPlaceholderText('Matsin otsikko'), {
+      target: { value: 'No game name' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Luo' }));
+    expect(onCreateMatch).toHaveBeenCalledWith(
+      expect.objectContaining({ game: 'CS2' }),
+    );
+
+    rerender(<MatchPoolPanel onCreateMatch={onCreateMatch} />);
+    fireEvent.click(screen.getByRole('button', { name: /Uusi matsi/ }));
+    fireEvent.change(screen.getByLabelText('Peli'), { target: { value: 'Muu' } });
+    fireEvent.change(screen.getByLabelText('Oma peli'), {
+      target: { value: '12345678901234567' },
+    });
+    fireEvent.change(screen.getByPlaceholderText('Matsin otsikko'), {
+      target: { value: 'Too long game name' },
+    });
+    fireEvent.submit(screen.getByRole('button', { name: 'Luo' }).closest('form')!);
+
+    expect(onCreateMatch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/enintään 16 merkkiä/)).toBeInTheDocument();
+  });
+
   it('estää virheelliset Discord-kutsut', () => {
     const onCreateMatch = vi.fn();
     render(<MatchPoolPanel onCreateMatch={onCreateMatch} />);
@@ -145,6 +174,35 @@ describe('Matsipoolin luonti', () => {
     expect(screen.queryByText(discordUrl)).not.toBeInTheDocument();
   });
 
+  it('does not expose an invalid lobby Discord URL in the view or invite callback', () => {
+    const onPostInvite = vi.fn();
+    render(
+      <MatchPoolPanel
+        matches={[
+          {
+            id: 'invalid-link',
+            game: 'CS2',
+            title: 'Private match',
+            owner: 'jere',
+            players: 1,
+            maxPlayers: 5,
+            members: ['jere'],
+            discordUrl: 'https://discord.gg.attacker.example/invite/fake',
+          },
+        ]}
+        onPostInvite={onPostInvite}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('group', { name: 'Avaa aulan tiedot: Private match' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).queryByRole('link', { name: 'Discord' })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Postaa kutsu kanavalle' }));
+    expect(onPostInvite).toHaveBeenCalledWith(
+      expect.objectContaining({ discordUrl: '' }),
+    );
+  });
+
   it('opens a lobby view with member details and posts the selected invite', () => {
     const onPostInvite = vi.fn();
     const match = {
@@ -167,7 +225,9 @@ describe('Matsipoolin luonti', () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Avaa aulan tiedot: Ranked team' }));
+    const card = screen.getByRole('group', { name: 'Avaa aulan tiedot: Ranked team' });
+    expect(card).toHaveClass('cursor-pointer');
+    fireEvent.keyDown(card, { key: 'Enter' });
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('Valorant');
     expect(dialog).toHaveTextContent('Ranked team');
@@ -181,6 +241,7 @@ describe('Matsipoolin luonti', () => {
       match.discordUrl,
     );
     expect(within(dialog).getByTitle('Kopioi Discord-linkki')).toBeInTheDocument();
+    expect(dialog).toHaveClass('max-h-[calc(100dvh-2rem)]', 'overflow-y-auto');
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Postaa kutsu kanavalle' }));
     expect(onPostInvite).toHaveBeenCalledWith(match);

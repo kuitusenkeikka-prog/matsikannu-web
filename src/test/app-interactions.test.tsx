@@ -91,7 +91,7 @@ describe('App live interactions', () => {
       }),
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Avaa aulan tiedot: Ranked team' }));
+    fireEvent.click(screen.getByRole('group', { name: 'Avaa aulan tiedot: Ranked team' }));
     fireEvent.click(screen.getByRole('button', { name: 'Postaa kutsu kanavalle' }));
 
     const chatEvent = socket.sent

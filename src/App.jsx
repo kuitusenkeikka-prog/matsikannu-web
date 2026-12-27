@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useRef, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import {
   Gamepad2,
   Hash,
@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import useChannel from "./hooks/usechannel.js";
 import MatchPoolPanel from "./components/MatchPoolPanel";
+import Presentation from "./Presentation";
 
 const CHANNELS = ["#matsi", "#cs2", "#lol", "#retro"];
 
@@ -28,6 +29,12 @@ function formatTime(ts) {
 }
 
 export default function App() {
+  const pathname =
+    typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
+  return pathname === "/esittely" ? <Presentation /> : <IrcWorkspace />;
+}
+
+function IrcWorkspace() {
   const ws = useChannel("#matsi");
 
   const [demoMode, setDemoMode] = useState(false);
@@ -61,16 +68,8 @@ export default function App() {
       ]
     : ws.users;
 
-  const dmPeers = useMemo(() => {
-    const keys = new Set(Object.keys(dms || {}));
-    if (activeDm) keys.add(activeDm);
-    return [...keys];
-  }, [dms, activeDm]);
-
-  const activeMessages = useMemo(() => {
-    if (activeDm) return dms[activeDm] || [];
-    return ws.messages;
-  }, [activeDm, dms, ws.messages]);
+  const dmPeers = [...new Set([...Object.keys(dms || {}), ...(activeDm ? [activeDm] : [])])];
+  const activeMessages = activeDm ? dms[activeDm] || [] : ws.messages;
 
   const currentTopic = activeDm
     ? "Yksityinen keskustelu"
@@ -251,6 +250,12 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            <a
+              href="/esittely"
+              className="rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.06]"
+            >
+              Esittely
+            </a>
             <button
               type="button"
               onClick={() => setDemoMode((v) => !v)}
@@ -534,7 +539,9 @@ export default function App() {
           onLeaveMatch={(id) => !demoMode && ws.leaveMatch(id)}
           onDeleteMatch={(id) => !demoMode && ws.deleteMatch(id)}
           onPostInvite={
-            !demoMode && ws.status === "connected" ? handlePostInvite : undefined
+            !demoMode && !activeDm && ws.status === "connected"
+              ? handlePostInvite
+              : undefined
           }
           onClose={() => setPoolOpen(false)}
         />
