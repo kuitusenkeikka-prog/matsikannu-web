@@ -1,5 +1,5 @@
 ﻿import { useState } from "react";
-import { Plus, Trash2, Users, X } from "lucide-react";
+import { Check, Copy, ExternalLink, Plus, Trash2, Users, X } from "lucide-react";
 
 function extractMembers(match) {
   const raw = Array.isArray(match?.members)
@@ -12,6 +12,25 @@ function extractMembers(match) {
   return raw
     .map((item) => (typeof item === "string" ? item : item?.nick || item?.name || ""))
     .filter(Boolean);
+}
+
+function normalizeDiscordUrl(raw) {
+  const trimmed = (raw || "").trim();
+  if (!trimmed) return "";
+
+  const withProtocol = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const url = new URL(withProtocol);
+    if (url.protocol !== "https:") return "";
+    const host = url.hostname.toLowerCase();
+    const isDiscordInvite =
+      host === "discord.gg" ||
+      ((host === "discord.com" || host === "www.discord.com") &&
+        url.pathname.toLowerCase().startsWith("/invite/"));
+    return isDiscordInvite ? url.toString() : "";
+  } catch {
+    return "";
+  }
 }
 
 export default function MatchPoolPanel({
@@ -27,20 +46,47 @@ export default function MatchPoolPanel({
   const [game, setGame] = useState("CS2");
   const [title, setTitle] = useState("");
   const [note, setNote] = useState("");
+  const [discordUrl, setDiscordUrl] = useState("");
+  const [voiceLabel, setVoiceLabel] = useState("");
   const [maxPlayers, setMaxPlayers] = useState(5);
+  const [urlError, setUrlError] = useState("");
+  const [copiedId, setCopiedId] = useState(null);
 
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
+
+    const cleanDiscord = normalizeDiscordUrl(discordUrl);
+    if (discordUrl.trim() && !cleanDiscord) {
+      setUrlError("Syötä kelvollinen discord.gg/... tai discord.com/invite/... -linkki.");
+      return;
+    }
+
+    setUrlError("");
     onCreateMatch?.({
       game: game.trim() || "CS2",
       title: title.trim(),
       note: note.trim(),
+      discordUrl: cleanDiscord || undefined,
+      voiceLabel: voiceLabel.trim() || undefined,
       maxPlayers: Number(maxPlayers) || 5,
     });
+
     setTitle("");
     setNote("");
+    setDiscordUrl("");
+    setVoiceLabel("");
     setFormOpen(false);
+  };
+
+  const handleCopy = async (matchId, url) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedId(matchId);
+      setTimeout(() => setCopiedId((prev) => (prev === matchId ? null : prev)), 1500);
+    } catch {
+      // Clipboard ei käytettävissä
+    }
   };
 
   return (
@@ -74,7 +120,10 @@ export default function MatchPoolPanel({
             Uusi matsi
           </button>
         ) : (
-          <form onSubmit={handleSubmit} className="space-y-2 rounded-xl border border-white/10 bg-[#080c10] p-3">
+          <form
+            onSubmit={handleSubmit}
+            className="space-y-2 rounded-xl border border-white/10 bg-[#080c10] p-3"
+          >
             <div className="flex gap-2">
               <input
                 type="text"
@@ -93,6 +142,7 @@ export default function MatchPoolPanel({
                 className="w-20 rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
               />
             </div>
+
             <input
               type="text"
               value={title}
@@ -101,6 +151,7 @@ export default function MatchPoolPanel({
               className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
               maxLength={60}
             />
+
             <input
               type="text"
               value={note}
@@ -109,10 +160,37 @@ export default function MatchPoolPanel({
               className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
               maxLength={100}
             />
+
+            <input
+              type="url"
+              value={discordUrl}
+              onChange={(e) => {
+                setDiscordUrl(e.target.value);
+                if (urlError) setUrlError("");
+              }}
+              placeholder="Discord-kutsu (https://discord.gg/...)"
+              className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
+              maxLength={160}
+            />
+
+            <input
+              type="text"
+              value={voiceLabel}
+              onChange={(e) => setVoiceLabel(e.target.value)}
+              placeholder="Puhekanava / aula (valinnainen, esim. Lobby 2)"
+              className="w-full rounded-lg border border-white/15 bg-[#0b1016] px-2.5 py-1.5 text-xs text-white"
+              maxLength={40}
+            />
+
+            {urlError && <p className="text-[11px] text-rose-300">{urlError}</p>}
+
             <div className="flex justify-end gap-2 pt-1">
               <button
                 type="button"
-                onClick={() => setFormOpen(false)}
+                onClick={() => {
+                  setUrlError("");
+                  setFormOpen(false);
+                }}
                 className="rounded-lg px-2.5 py-1 text-xs text-slate-400 hover:text-white"
               >
                 Peruuta
@@ -135,17 +213,15 @@ export default function MatchPoolPanel({
           matches.map((match) => {
             const members = extractMembers(match);
             const playerCount =
-              typeof match.players === "number"
-                ? match.players
-                : members.length || 1;
+              typeof match.players === "number" ? match.players : members.length || 1;
             const max = match.maxPlayers || 5;
             const isOwner =
-              match.owner &&
-              match.owner.toLowerCase() === currentNick.toLowerCase();
+              match.owner && match.owner.toLowerCase() === currentNick.toLowerCase();
             const isMember = members.some(
               (m) => m.toLowerCase() === currentNick.toLowerCase()
             );
             const isFull = playerCount >= max;
+            const safeDiscordUrl = normalizeDiscordUrl(match.discordUrl);
 
             return (
               <div
@@ -159,18 +235,54 @@ export default function MatchPoolPanel({
                   <span className="text-xs text-slate-400">{match.owner}</span>
                 </div>
 
-                <h3 className="mt-2 text-sm font-semibold text-white">
-                  {match.title}
-                </h3>
-                {match.note && (
-                  <p className="mt-0.5 text-xs text-slate-400">{match.note}</p>
+                <h3 className="mt-2 text-sm font-semibold text-white">{match.title}</h3>
+                {match.note && <p className="mt-0.5 text-xs text-slate-400">{match.note}</p>}
+
+                {(safeDiscordUrl || match.voiceLabel) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    {safeDiscordUrl && (
+                      <>
+                        <a
+                          href={safeDiscordUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-indigo-400/30 bg-indigo-500/15 px-2 py-0.5 text-[11px] font-medium text-indigo-200 hover:bg-indigo-500/25"
+                        >
+                          Discord
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                        <button
+                          type="button"
+                          onClick={() => handleCopy(match.id, safeDiscordUrl)}
+                          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-white/[0.1]"
+                          title="Kopioi Discord-linkki"
+                        >
+                          {copiedId === match.id ? (
+                            <>
+                              <Check className="h-3 w-3 text-emerald-300" />
+                              Kopioitu
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3 w-3" />
+                              Kopioi
+                            </>
+                          )}
+                        </button>
+                      </>
+                    )}
+                    {match.voiceLabel && (
+                      <span className="rounded bg-white/[0.05] px-2 py-0.5 text-[11px] text-slate-300">
+                        {match.voiceLabel}
+                      </span>
+                    )}
+                  </div>
                 )}
 
                 {members.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {members.map((member) => {
-                      const isSelf =
-                        member.toLowerCase() === currentNick.toLowerCase();
+                      const isSelf = member.toLowerCase() === currentNick.toLowerCase();
                       return (
                         <span
                           key={member}
