@@ -13,7 +13,7 @@ import {
   Volume2,
   X,
 } from "lucide-react";
-import useChannel from "./hooks/useChannel";
+import useChannel from "./hooks/usechannel.js";
 import MatchPoolPanel from "./components/MatchPoolPanel";
 
 const CHANNELS = ["#matsi", "#cs2", "#lol", "#retro"];
