@@ -117,3 +117,13 @@
   border-radius: 6px;
   white-space: nowrap;
 }
+
+/* Topbar reconnect-painike */
+.topbar-actions {
+  flex-wrap: wrap;
+}
+.topbar-actions .reconnect-btn {
+  padding: 5px 10px;
+  font-size: 11px;
+  line-height: 1.2;
+}
