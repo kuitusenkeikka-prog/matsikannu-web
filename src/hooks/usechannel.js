@@ -16,6 +16,9 @@ export default function useChannel(initialRoom = "#matsi") {
   const roomRef = useRef(initialRoom);
   const nickRef = useRef("");
   const activeDmRef = useRef(null);
+  const knownMatchIdsRef = useRef(null);
+  const notificationKeysRef = useRef(new Set());
+  const notificationSequenceRef = useRef(0);
 
   const [status, setStatus] = useState("connecting");
   const [nick, setNick] = useState("");
@@ -28,6 +31,36 @@ export default function useChannel(initialRoom = "#matsi") {
   const [activeDm, setActiveDmState] = useState(null);
   const [unreadDms, setUnreadDms] = useState({});
   const [unreadMentions, setUnreadMentions] = useState(0);
+  const [notifications, setNotifications] = useState([]);
+
+  const addNotification = useCallback((kind, text, targetRoom, sourceKey) => {
+    const key = sourceKey || `${kind}:${targetRoom || ""}:${text}`;
+    if (notificationKeysRef.current.has(key)) return;
+    notificationKeysRef.current.add(key);
+    if (notificationKeysRef.current.size > 500) {
+      notificationKeysRef.current.clear();
+      notificationKeysRef.current.add(key);
+    }
+
+    notificationSequenceRef.current += 1;
+    setNotifications((previous) => [
+      ...previous,
+      {
+        id: notificationSequenceRef.current,
+        kind,
+        text,
+        room: targetRoom || roomRef.current,
+        ts: Date.now(),
+        read: false,
+      },
+    ].slice(-50));
+  }, []);
+
+  const markNotificationsRead = useCallback(() => {
+    setNotifications((previous) =>
+      previous.map((notification) => ({ ...notification, read: true })),
+    );
+  }, []);
 
   const setActiveDm = useCallback((peer) => {
     activeDmRef.current = peer;
@@ -88,7 +121,30 @@ export default function useChannel(initialRoom = "#matsi") {
         }
 
         if (data.type === "pool") {
-          setMatches(Array.isArray(data.matches) ? data.matches : []);
+          const nextMatches = Array.isArray(data.matches) ? data.matches : [];
+          if (knownMatchIdsRef.current) {
+            const previousIds = new Set(knownMatchIdsRef.current);
+            nextMatches.forEach((match) => {
+              const matchId = String(match.id);
+              const isOwnMatch =
+                typeof match.owner === "string" &&
+                match.owner.toLowerCase() === nickRef.current.toLowerCase();
+              if (
+                previousIds.has(matchId) ||
+                isOwnMatch
+              ) {
+                return;
+              }
+              addNotification(
+                "invite",
+                `Uusi aula: ${match.game || "Matsi"}${match.title ? ` – ${match.title}` : ""} (${match.owner || "tuntematon"})`,
+                roomRef.current,
+                `pool:${matchId}`,
+              );
+            });
+          }
+          knownMatchIdsRef.current = nextMatches.map((match) => String(match.id));
+          setMatches(nextMatches);
           return;
         }
 
@@ -139,13 +195,53 @@ export default function useChannel(initialRoom = "#matsi") {
 
         if (data.type === "chat" || data.type === "system") {
           if (data.room && data.room !== roomRef.current) return;
-          if (
+          const isUnreadMention =
             data.type === "chat" &&
             data.nick?.toLowerCase() !== nickRef.current.toLowerCase() &&
             messageMentionsNick(data.text, nickRef.current) &&
-            (activeDmRef.current || (typeof document !== "undefined" && document.hidden))
-          ) {
+            (activeDmRef.current || (typeof document !== "undefined" && document.hidden));
+          if (isUnreadMention) {
             setUnreadMentions((prev) => prev + 1);
+            addNotification(
+              "mention",
+              `${data.nick || "Joku"} mainitsi sinut: ${data.text}`,
+              data.room,
+              data.id || `mention:${data.nick}:${data.text}:${data.ts || ""}`,
+            );
+          } else if (
+            data.type === "chat" &&
+            data.nick?.toLowerCase() !== nickRef.current.toLowerCase() &&
+            typeof data.text === "string" &&
+            data.text.trim().startsWith("🎮 ")
+          ) {
+            addNotification(
+              "invite",
+              `${data.nick || "Joku"} lähetti aulakutsun`,
+              data.room,
+              data.id || `chat-invite:${data.nick}:${data.text}:${data.ts || ""}`,
+            );
+          } else if (
+            data.type === "system" &&
+            /(?:matsi|aula)\s+#?\d+\s+on jo täynnä/i.test(data.text || "")
+          ) {
+            addNotification(
+              "full",
+              data.text,
+              data.room,
+              data.id || `full:${data.room}:${data.text}:${data.ts || ""}`,
+            );
+          } else if (data.type === "system") {
+            const join = data.text?.match(
+              /^(.+?) liittyi (?:kanavalle|huoneeseen)(?:\s+#[^.]+)?\.?$/i,
+            );
+            if (join && join[1].toLowerCase() !== nickRef.current.toLowerCase()) {
+              addNotification(
+                "join",
+                data.text,
+                data.room,
+                data.id || `join:${data.room}:${data.text}:${data.ts || ""}`,
+              );
+            }
           }
           setMessages((prev) => [...prev, data]);
         }
@@ -181,7 +277,7 @@ export default function useChannel(initialRoom = "#matsi") {
       clearTimeout(reconnectTimerRef.current);
       socketRef.current?.close();
     };
-  }, [appendSystem]);
+  }, [addNotification, appendSystem]);
 
   const sendRaw = useCallback((payload) => {
     const ws = socketRef.current;
@@ -248,6 +344,12 @@ export default function useChannel(initialRoom = "#matsi") {
     activeDm,
     unreadDms,
     unreadMentions,
+    notifications,
+    unreadNotificationCount: notifications.reduce(
+      (total, notification) => total + (notification.read ? 0 : 1),
+      0,
+    ),
+    markNotificationsRead,
     openDm,
     setActiveDm,
     reconnect,

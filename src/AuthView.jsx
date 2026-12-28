@@ -8,13 +8,7 @@ import {
   UserRound,
   Zap,
 } from "lucide-react";
-
-const API_BASE_URL = (
-  import.meta.env.VITE_API_URL ||
-  (import.meta.env.DEV
-    ? "http://localhost:8080"
-    : "https://matsikannu-server.onrender.com")
-).replace(/\/+$/, "");
+import { AUTH_API_BASE_URL } from "./lib/auth-api";
 
 const steamErrors = {
   login_required: "Kirjaudu ensin Matsikannu-tilille ennen Steam-linkitystä.",
@@ -64,7 +58,7 @@ export default function AuthView() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_BASE_URL}/api/auth/me`, { credentials: "include" })
+    fetch(`${AUTH_API_BASE_URL}/api/auth/me`, { credentials: "include" })
       .then(async (response) => {
         const data = await readResponse(response);
         if (!response.ok) throw new Error(data.error || "Tilin tilaa ei voitu tarkistaa.");
@@ -96,7 +90,7 @@ export default function AuthView() {
     try {
       const registering = mode === "register";
       const response = await fetch(
-        `${API_BASE_URL}/api/auth/${registering ? "register" : "login"}`,
+        `${AUTH_API_BASE_URL}/api/auth/${registering ? "register" : "login"}`,
         {
           method: "POST",
           credentials: "include",
@@ -130,7 +124,7 @@ export default function AuthView() {
     setNotice("");
     setBusy(true);
     try {
-      const response = await fetch(`${API_BASE_URL}/api/auth/logout`, {
+      const response = await fetch(`${AUTH_API_BASE_URL}/api/auth/logout`, {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -363,7 +357,7 @@ export default function AuthView() {
               {steamEnabled && (
                 <div className="mt-5 border-t border-white/10 pt-5">
                   <a
-                    href={`${API_BASE_URL}/api/auth/steam`}
+                    href={`${AUTH_API_BASE_URL}/api/auth/steam`}
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-teal-300/35 hover:bg-white/[0.04]"
                   >
                     <Gamepad2 className="h-4 w-4 text-teal-200" />
@@ -380,7 +374,7 @@ export default function AuthView() {
           {user && steamEnabled && (
             <div className="mt-5 border-t border-white/10 pt-5">
               <a
-                href={`${API_BASE_URL}/api/auth/steam`}
+                href={`${AUTH_API_BASE_URL}/api/auth/steam`}
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-teal-300/35 hover:bg-white/[0.04]"
               >
                 <Gamepad2 className="h-4 w-4 text-teal-200" />
