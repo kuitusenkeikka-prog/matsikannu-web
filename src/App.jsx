@@ -10,6 +10,7 @@ import {
   Settings,
   ShieldCheck,
   Trophy,
+  UserRound,
   Users,
   Volume2,
   X,
@@ -17,6 +18,7 @@ import {
 import useChannel from "./hooks/usechannel.js";
 import MatchPoolPanel from "./components/MatchPoolPanel";
 import Presentation from "./Presentation";
+import AuthView from "./AuthView";
 
 const CHANNELS = ["#matsi", "#cs2", "#lol", "#retro"];
 
@@ -47,7 +49,9 @@ function dedupeConsecutiveRoomJoins(messages) {
 export default function App() {
   const pathname =
     typeof window === "undefined" ? "/" : window.location.pathname.replace(/\/+$/, "") || "/";
-  return pathname === "/esittely" ? <Presentation /> : <IrcWorkspace />;
+  if (pathname === "/esittely") return <Presentation />;
+  if (pathname === "/kirjaudu") return <AuthView />;
+  return <IrcWorkspace />;
 }
 
 function IrcWorkspace() {
@@ -275,6 +279,13 @@ function IrcWorkspace() {
             >
               Esittely
             </a>
+            <a
+              href="/kirjaudu"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300 hover:bg-white/[0.06]"
+            >
+              <UserRound className="h-3.5 w-3.5" />
+              Kirjaudu
+            </a>
             <button
               type="button"
               onClick={() => setDemoMode((v) => !v)}
@@ -479,10 +490,14 @@ function IrcWorkspace() {
 
         <main className="flex-1 overflow-y-auto px-5 py-4">
           <div className="space-y-1.5">
-            {visibleMessages.map((m) => {
+            {visibleMessages.map((m, index) => {
+              const messageKey = `${m.id || `${m.type}-${m.ts || "no-time"}`}-${index}`;
               if (m.type === "system") {
                 return (
-                  <div key={m.id} className="flex items-baseline gap-3 py-0.5 text-xs text-slate-400">
+                  <div
+                    key={messageKey}
+                    className="flex items-baseline gap-3 py-0.5 text-xs text-slate-400"
+                  >
                     <span className="w-11 shrink-0 font-mono text-[11px] text-slate-500">
                       {formatTime(m.ts)}
                     </span>
@@ -495,7 +510,10 @@ function IrcWorkspace() {
               const sender = m.type === "dm" ? m.from : m.nick;
               const isSelf = sender?.toLowerCase() === currentNick.toLowerCase();
               return (
-                <div key={m.id} className="flex items-baseline gap-3 py-1 text-sm">
+                <div
+                  key={messageKey}
+                  className="flex items-baseline gap-3 py-1 text-sm"
+                >
                   <span className="w-11 shrink-0 font-mono text-[11px] text-slate-500">
                     {formatTime(m.ts)}
                   </span>
