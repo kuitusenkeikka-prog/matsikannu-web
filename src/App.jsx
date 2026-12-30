@@ -122,6 +122,9 @@ function IrcWorkspace() {
   const [leaderboardLoading, setLeaderboardLoading] = useState(false);
   const [leaderboardBusyId, setLeaderboardBusyId] = useState(null);
   const [leaderboardError, setLeaderboardError] = useState("");
+  const [repToast, setRepToast] = useState(null);
+  const [wsAddressDraft, setWsAddressDraft] = useState(ws.serverUrl);
+  const [wsAddressError, setWsAddressError] = useState("");
 
   const feedEndRef = useRef(null);
   const railRootRef = useRef(null);
@@ -129,6 +132,7 @@ function IrcWorkspace() {
 
   const currentNick = demoMode ? "sam" : ws.nick || "vieras";
   const currentRoom = demoMode ? "#matsi" : ws.room;
+  const canEditWsAddress = demoMode || import.meta.env.DEV;
   const activeDm = demoMode ? null : ws.activeDm;
   const matches = demoMode ? [] : ws.matches;
   const dms = demoMode ? {} : ws.dms;
@@ -225,6 +229,12 @@ function IrcWorkspace() {
   }, [railPanel]);
 
   useEffect(() => {
+    if (!repToast) return undefined;
+    const timeout = window.setTimeout(() => setRepToast(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [repToast]);
+
+  useEffect(() => {
     if (railPanel !== "leaderboard") return undefined;
     let active = true;
     fetch(`${AUTH_API_BASE_URL}/api/leaderboard?limit=25`, {
@@ -288,6 +298,30 @@ function IrcWorkspace() {
       setLeaderboardError("");
     }
     setRailPanel(opening ? panel : null);
+  };
+
+  const toggleDemoMode = () => {
+    if (demoMode) {
+      ws.reconnect();
+      setDemoMode(false);
+    } else {
+      ws.disconnect();
+      setDemoMode(true);
+    }
+  };
+
+  const saveWsAddress = () => {
+    if (!demoMode && !import.meta.env.DEV) return;
+    if (!ws.setServerUrl(wsAddressDraft)) {
+      setWsAddressError(
+        import.meta.env.DEV
+          ? "Anna kelvollinen ws://- tai wss://-osoite."
+          : "Anna kelvollinen wss://-osoite.",
+      );
+      return;
+    }
+    setWsAddressError("");
+    if (!demoMode) ws.reconnect();
   };
 
   const handleLogout = async () => {
@@ -418,18 +452,23 @@ function IrcWorkspace() {
 
   const handleRep = async (player) => {
     if (accountStatus !== "authenticated" || !accountUser) {
-      setLeaderboardError("Kirjaudu tilille antaaksesi +repin.");
+      const message = "Kirjaudu tilille antaaksesi +repin.";
+      setLeaderboardError(message);
+      setRepToast({ type: "error", message });
       return;
     }
     if (
       player.id === accountUser.id ||
       player.username.toLowerCase() === accountUser.username.toLowerCase()
     ) {
-      setLeaderboardError("Et voi antaa +repiä itsellesi.");
+      const message = "Et voi antaa +repiä itsellesi.";
+      setLeaderboardError(message);
+      setRepToast({ type: "error", message });
       return;
     }
 
     setLeaderboardError("");
+    setRepToast(null);
     setLeaderboardBusyId(player.id);
     try {
       const response = await fetch(
@@ -448,7 +487,11 @@ function IrcWorkspace() {
         data = {};
       }
       if (!response.ok) {
-        throw new Error(data.error || "+repin päivitys ei onnistunut.");
+        throw new Error(
+          response.status === 409
+            ? "Olet jo antanut tälle käyttäjälle +repin."
+            : data.error || "+repin päivitys ei onnistunut.",
+        );
       }
       const updatePlayer = (candidate) =>
         candidate?.id === player.id
@@ -470,12 +513,21 @@ function IrcWorkspace() {
           ),
       );
       setLeaderboardProfile(updatePlayer);
+      setRepToast({
+        type: "success",
+        message: data.viewer_has_repped
+          ? `Annoit +repin käyttäjälle ${player.username}.`
+          : `Poistit repin käyttäjältä ${player.username}.`,
+      });
     } catch (error) {
-      setLeaderboardError(
+      const message =
         error instanceof TypeError
           ? "+repin päivitys epäonnistui. Tarkista yhteys."
-          : error.message,
+          : error.message;
+      setLeaderboardError(
+        message,
       );
+      setRepToast({ type: "error", message });
     } finally {
       setLeaderboardBusyId(null);
     }
@@ -703,6 +755,8 @@ function IrcWorkspace() {
               onClick={() => {
                 setRailPanel(null);
                 setNickDraft(currentNick);
+                setWsAddressDraft(ws.serverUrl);
+                setWsAddressError("");
                 setNickModalOpen(true);
               }}
               aria-label="Asetukset"
@@ -1219,18 +1273,40 @@ function IrcWorkspace() {
                     </div>
                   )}
                 </section>
-                <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2.5">
-                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Steam</p>
+                <div
+                  aria-label="Steam-liitoksen tila"
+                  className={`mt-4 rounded-lg border px-3 py-2.5 ${
+                    accountUser.steamId
+                      ? "border-teal-300/30 bg-teal-300/[0.07]"
+                      : "border-amber-300/20 bg-amber-300/[0.04]"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-300">
+                      Steam-profiili
+                    </p>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ${
+                        accountUser.steamId
+                          ? "bg-teal-300/15 text-teal-100"
+                          : "bg-amber-300/10 text-amber-100"
+                      }`}
+                    >
+                      {accountUser.steamId ? "Liitetty" : "Ei liitetty"}
+                    </span>
+                  </div>
                   <p className="mt-1 break-words text-xs text-slate-200">
                     {accountUser.steamPersona ||
-                      (accountUser.steamId ? "Steam liitetty" : "Ei liitetty")}
+                      (accountUser.steamId
+                        ? `SteamID64 · ${accountUser.steamId}`
+                        : "Voit yhdistää Steam-tilin halutessasi.")}
                   </p>
                 </div>
                 <a
                   href="/kirjaudu"
-                  className="mt-3 block rounded-lg border border-white/10 px-3 py-2 text-center text-xs text-slate-300 hover:bg-white/[0.05]"
+                  className="mt-3 block rounded-lg border border-white/10 px-3 py-2 text-center text-xs font-medium text-slate-200 hover:bg-white/[0.05]"
                 >
-                  {accountUser.steamId ? "Hallitse tiliä" : "Linkitä Steam"}
+                  Hallitse tiliä
                 </a>
                 <button
                   type="button"
@@ -1258,7 +1334,20 @@ function IrcWorkspace() {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="text-base font-bold text-white">matsikannu</h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs">
+              <span
+                title={
+                  demoMode
+                    ? "Paikallinen esittelytila — ei live-yhteyttä"
+                    : `Live-yhteys: ${
+                        ws.status === "connected"
+                          ? "aktiivinen"
+                          : ws.status === "connecting"
+                            ? "yhdistetään"
+                            : "katkennut"
+                      }`
+                }
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs"
+              >
                 <span
                   className={`h-2 w-2 rounded-full ${
                     demoMode
@@ -1269,12 +1358,12 @@ function IrcWorkspace() {
                   }`}
                 />
                 {demoMode
-                  ? "Esittelytila"
+                  ? "Paikallinen esittelytila"
                   : ws.status === "connected"
-                    ? "Yhdistetty"
+                    ? "Live-yhteys aktiivinen"
                     : ws.status === "connecting"
-                      ? "Yhdistetään..."
-                      : "Katkennut"}
+                      ? "Live-yhteyttä muodostetaan..."
+                      : "Live-yhteys katkennut"}
               </span>
             </div>
             <p className="text-xs text-slate-400">IRC, mutta paremmalla porukalla.</p>
@@ -1289,11 +1378,11 @@ function IrcWorkspace() {
             </a>
             <button
               type="button"
-              onClick={() => setDemoMode((v) => !v)}
+              onClick={toggleDemoMode}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300"
             >
               <ShieldCheck className="h-3.5 w-3.5" />
-              Esittelytila
+              {demoMode ? "Poistu esittelystä" : "Paikallinen esittely"}
             </button>
             {!demoMode && ws.status === "disconnected" && (
               <button
@@ -1585,9 +1674,11 @@ function IrcWorkspace() {
 
       {nickModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <form
-            onSubmit={saveNick}
-            className="w-full max-w-sm space-y-3 rounded-2xl border border-white/15 bg-[#0d1218] p-5"
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Yhteys- ja nimimerkki-asetukset"
+            className="max-h-[calc(100dvh-2rem)] w-full max-w-sm space-y-3 overflow-y-auto rounded-2xl border border-white/15 bg-[#0d1218] p-5"
           >
             <h3 className="text-sm font-semibold text-white">Vaihda nimimerkki</h3>
             <input
@@ -1607,14 +1698,73 @@ function IrcWorkspace() {
                 Sulje
               </button>
               <button
-                type="submit"
+                type="button"
+                onClick={saveNick}
                 disabled={demoMode}
                 className="rounded-lg bg-teal-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950"
               >
                 Tallenna
               </button>
             </div>
-          </form>
+            <section
+              aria-label="Yhteyden tila"
+              className="space-y-2 border-t border-white/10 pt-3"
+            >
+              <div>
+                <h4 className="text-xs font-semibold text-slate-200">Palvelinyhteys</h4>
+                <p className="mt-1 text-[11px] leading-4 text-slate-400">
+                  {demoMode
+                    ? "Paikallinen esittely on erillään live-istunnosta. Viestit eivät lähde palvelimelle."
+                    : ws.status === "connected"
+                        ? "Live-istunto on yhdistetty WebSocket-palvelimeen."
+                      : "Live-istunto ei ole tällä hetkellä yhdistetty."}
+                </p>
+              </div>
+              {canEditWsAddress && (
+                <>
+                  <label className="block text-[10px] font-medium text-slate-400">
+                    WebSocket-palvelimen osoite
+                    <input
+                      aria-label="WebSocket-palvelimen osoite"
+                      type="url"
+                      value={wsAddressDraft}
+                      onChange={(event) => {
+                        setWsAddressDraft(event.target.value);
+                        setWsAddressError("");
+                      }}
+                      placeholder="wss://palvelin.example"
+                      className="mt-1 w-full rounded-md border border-white/10 bg-[#080c10] px-2.5 py-2 text-xs text-white"
+                    />
+                  </label>
+                  {wsAddressError && (
+                    <p role="alert" className="text-[11px] text-rose-200">
+                      {wsAddressError}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    onClick={saveWsAddress}
+                    className="w-full rounded-md border border-teal-300/25 bg-teal-300/[0.07] px-2.5 py-2 text-xs font-medium text-teal-100"
+                  >
+                    {demoMode ? "Tallenna live-osoite" : "Tallenna ja yhdistä"}
+                  </button>
+                </>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+      {repToast && (
+        <div
+          role="status"
+          aria-live={repToast.type === "error" ? "assertive" : "polite"}
+          className={`fixed bottom-4 right-4 z-[100] max-w-[calc(100vw-2rem)] rounded-lg border px-4 py-3 text-xs shadow-xl ${
+            repToast.type === "error"
+              ? "border-rose-300/30 bg-[#211419] text-rose-100"
+              : "border-teal-300/30 bg-[#0c1d1b] text-teal-100"
+          }`}
+        >
+          {repToast.message}
         </div>
       )}
     </div>

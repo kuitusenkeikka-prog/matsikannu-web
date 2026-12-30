@@ -216,7 +216,30 @@ describe('App live interactions', () => {
     fireEvent.click(reconnectButton);
     const replacement = SocketMock.instances[1]!;
     act(() => replacement.open());
-    expect(screen.getByText('Yhdistetty')).toBeInTheDocument();
+    expect(screen.getByText('Live-yhteys aktiivinen')).toBeInTheDocument();
+  });
+
+  it('separates local presentation mode from live WebSocket and limits address editing', () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    expect(screen.getByText('Live-yhteys aktiivinen')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paikallinen esittely' }));
+    expect(screen.getByText('Paikallinen esittelytila')).toBeInTheDocument();
+    expect(socket.readyState).toBe(SocketMock.CLOSED);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Asetukset' }));
+    const address = screen.getByRole('textbox', {
+      name: 'WebSocket-palvelimen osoite',
+    });
+    fireEvent.change(address, { target: { value: 'wss://preview.example.test' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Tallenna live-osoite' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sulje' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Poistu esittelystä' }));
+
+    expect(SocketMock.instances[1]?.url).toBe('wss://preview.example.test');
   });
 
   it('opens unread DMs and exposes profile and settings from the rail', async () => {
@@ -293,9 +316,15 @@ describe('App live interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: '+1 rep' }));
     expect(await screen.findByRole('button', { name: 'Poista rep' })).toBeInTheDocument();
     expect(screen.getByText('5 +rep')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Annoit +repin käyttäjälle jere.',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Poista rep' }));
     expect(await screen.findByRole('button', { name: '+1 rep' })).toBeInTheDocument();
     expect(screen.getByText('4 +rep')).toBeInTheDocument();
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Poistit repin käyttäjältä jere.',
+    );
 
     const repCalls = fetchMock.mock.calls.filter(([url]) =>
       String(url).includes('/api/users/user-jere/rep'),
@@ -344,6 +373,62 @@ describe('App live interactions', () => {
       screen.getByRole('link', { name: 'Kirjaudu antaaksesi +repin' }),
     ).toHaveAttribute('href', '/kirjaudu');
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/users/'))).toBe(false);
+  });
+
+  it('shows a clear duplicate-rep toast and keeps the leaderboard error visible', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: url.endsWith('/api/auth/me') || url.includes('/api/leaderboard'),
+        status: url.includes('/api/users/') ? 409 : 200,
+        json: async () =>
+          url.endsWith('/api/auth/me')
+            ? {
+                authenticated: true,
+                user: { id: 'user-samu', username: 'samu' },
+              }
+            : url.includes('/api/leaderboard')
+              ? {
+                  players: [
+                    {
+                      id: 'user-jere',
+                      username: 'jere',
+                      rep_count: 2,
+                      viewer_has_repped: false,
+                    },
+                  ],
+                }
+              : { error: 'Olet jo antanut tälle käyttäjälle +repin.' },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Leaderboard' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Avaa profiili: jere' }));
+    fireEvent.click(screen.getByRole('button', { name: '+1 rep' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Olet jo antanut tälle käyttäjälle +repin.',
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Olet jo antanut tälle käyttäjälle +repin.',
+    );
+  });
+
+  it('shows the empty leaderboard state when the server has no players', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () =>
+          url.endsWith('/api/auth/me')
+            ? { authenticated: false, user: null }
+            : { players: [] },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Leaderboard' }));
+
+    expect(await screen.findByText(/\+rep-merkintöjä ei ole vielä/)).toBeInTheDocument();
   });
 
   it('shows incoming lobby notifications and marks them read when opened', () => {
@@ -399,6 +484,13 @@ describe('App live interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Profiili: samu' }));
     expect(await screen.findByText('Tili · samu')).toBeInTheDocument();
     expect(screen.getByText('SamuSteam')).toBeInTheDocument();
+    expect(screen.getByText('Liitetty', { exact: true })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Leaderboard' })).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'CS2-tasot' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Hallitse tiliä' })).toHaveAttribute(
+      'href',
+      '/kirjaudu',
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Kirjaudu ulos' }));
 
     await waitFor(() =>

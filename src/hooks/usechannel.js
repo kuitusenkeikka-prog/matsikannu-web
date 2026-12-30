@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const WS_URL = import.meta.env.VITE_WS_URL || "wss://matsikannu-server.onrender.com";
+const DEFAULT_WS_URL =
+  import.meta.env.VITE_WS_URL || "wss://matsikannu-server.onrender.com";
 
 function messageMentionsNick(text, nick) {
   if (typeof text !== "string" || !nick) return false;
@@ -9,6 +10,8 @@ function messageMentionsNick(text, nick) {
 }
 
 export default function useChannel(initialRoom = "#matsi") {
+  const [serverUrl, setServerUrlState] = useState(DEFAULT_WS_URL);
+  const serverUrlRef = useRef(DEFAULT_WS_URL);
   const socketRef = useRef(null);
   const reconnectTimerRef = useRef(null);
   const connectRef = useRef(null);
@@ -92,7 +95,8 @@ export default function useChannel(initialRoom = "#matsi") {
     const connect = () => {
       if (unmounted) return;
       setStatus("connecting");
-      const ws = new WebSocket(WS_URL);
+      const currentServerUrl = serverUrlRef.current;
+      const ws = new WebSocket(currentServerUrl);
       socketRef.current = ws;
 
       ws.onopen = () => {
@@ -252,7 +256,7 @@ export default function useChannel(initialRoom = "#matsi") {
         failedAttemptsRef.current += 1;
         if (failedAttemptsRef.current === 2) {
           appendSystem(
-            `Ei yhteyttä palvelimeen (${WS_URL}). Yritetään yhdistää uudelleen...`,
+            `Ei yhteyttä palvelimeen (${currentServerUrl}). Yritetään yhdistää uudelleen...`,
             roomRef.current
           );
         }
@@ -327,6 +331,36 @@ export default function useChannel(initialRoom = "#matsi") {
     connect();
   }, []);
 
+  const disconnect = useCallback(() => {
+    clearTimeout(reconnectTimerRef.current);
+    reconnectTimerRef.current = null;
+    const previous = socketRef.current;
+    socketRef.current = null;
+    previous?.close();
+    setStatus("disconnected");
+  }, []);
+
+  const setServerUrl = useCallback((value) => {
+    const nextUrl = typeof value === "string" ? value.trim() : "";
+    try {
+      const parsed = new URL(nextUrl);
+      const allowedProtocols = import.meta.env.DEV ? ["ws:", "wss:"] : ["wss:"];
+      if (
+        !allowedProtocols.includes(parsed.protocol) ||
+        !parsed.hostname ||
+        parsed.username ||
+        parsed.password
+      ) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+    serverUrlRef.current = nextUrl;
+    setServerUrlState(nextUrl);
+    return true;
+  }, []);
+
   const addMatch = useCallback((payload) => sendRaw({ type: "pool_add", ...payload }), [sendRaw]);
   const joinMatch = useCallback((id) => sendRaw({ type: "pool_join", id }), [sendRaw]);
   const leaveMatch = useCallback((id) => sendRaw({ type: "pool_leave", id }), [sendRaw]);
@@ -353,6 +387,9 @@ export default function useChannel(initialRoom = "#matsi") {
     openDm,
     setActiveDm,
     reconnect,
+    disconnect,
+    serverUrl,
+    setServerUrl,
     sendChat,
     setNickName,
     joinRoom,
