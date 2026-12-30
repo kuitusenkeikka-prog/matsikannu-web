@@ -176,8 +176,7 @@ export default function AuthView() {
             href="/"
             className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.04] px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-teal-300/40 hover:bg-teal-300/10"
           >
-            Takaisin chattiin
-            <ArrowRight className="h-3.5 w-3.5" />
+            {user ? "Takaisin chattiin →" : "Jatka vieraana →"}
           </a>
         </nav>
       </header>
@@ -409,6 +408,15 @@ export default function AuthView() {
                 Steam ei korvaa Matsikannu-tiliäsi eikä rajoita pelivalintoja.
               </p>
             </div>
+          )}
+
+          {!user && !checkingSession && (
+            <a
+              href="/"
+              className="mt-4 inline-flex w-full items-center justify-center rounded-lg border border-white/15 bg-white/[0.025] px-4 py-2.5 text-sm font-medium text-slate-300 transition hover:border-teal-300/30 hover:bg-white/[0.05] hover:text-white"
+            >
+              Jatka vieraana
+            </a>
           )}
 
           {checkingSession && (

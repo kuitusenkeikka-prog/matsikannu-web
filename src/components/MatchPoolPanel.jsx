@@ -50,6 +50,50 @@ function hasControlCharacters(value) {
   });
 }
 
+function getGameTone(game) {
+  const key = String(game || "").trim().toLowerCase();
+  if (key === "cs2") {
+    return {
+      edge: "border-l-amber-300/70",
+      badge: "border-amber-300/25 bg-amber-300/[0.08] text-amber-100",
+    };
+  }
+  if (key === "lol") {
+    return {
+      edge: "border-l-sky-300/70",
+      badge: "border-sky-300/25 bg-sky-300/[0.08] text-sky-100",
+    };
+  }
+  if (key === "retro") {
+    return {
+      edge: "border-l-violet-300/70",
+      badge: "border-violet-300/25 bg-violet-300/[0.08] text-violet-100",
+    };
+  }
+  if (key === "valorant") {
+    return {
+      edge: "border-l-rose-300/70",
+      badge: "border-rose-300/25 bg-rose-300/[0.08] text-rose-100",
+    };
+  }
+  if (key === "rocket league") {
+    return {
+      edge: "border-l-cyan-300/70",
+      badge: "border-cyan-300/25 bg-cyan-300/[0.08] text-cyan-100",
+    };
+  }
+  if (key === "apex") {
+    return {
+      edge: "border-l-orange-300/70",
+      badge: "border-orange-300/25 bg-orange-300/[0.08] text-orange-100",
+    };
+  }
+  return {
+    edge: "border-l-teal-300/50",
+    badge: "border-teal-300/20 bg-teal-300/[0.06] text-teal-100",
+  };
+}
+
 export default function MatchPoolPanel({
   matches = [],
   currentNick = "vieras",
@@ -323,6 +367,7 @@ export default function MatchPoolPanel({
             );
             const isFull = playerCount >= max;
             const safeDiscordUrl = normalizeDiscordUrl(match.discordUrl);
+            const gameTone = getGameTone(match.game);
 
             return (
               <div
@@ -343,13 +388,24 @@ export default function MatchPoolPanel({
                     setSelectedMatchId(match.id);
                   }
                 }}
-                className="cursor-pointer rounded-xl border border-white/10 bg-[#080c10] p-3 hover:border-teal-400/40 focus:outline-none focus:ring-1 focus:ring-teal-400/40"
+                data-game={String(match.game || "Peli").toLowerCase()}
+                className={`cursor-pointer rounded-xl border border-l-2 border-white/10 bg-[#080c10] p-3 ${gameTone.edge} hover:border-r-teal-400/40 hover:border-t-teal-400/30 hover:border-b-teal-400/30 focus:outline-none focus:ring-1 focus:ring-teal-400/40`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <span className="rounded bg-teal-500/15 px-2 py-0.5 text-[11px] font-semibold text-teal-200">
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${gameTone.badge}`}
+                  >
                     {match.game || "Peli"}
                   </span>
-                  <span className="text-xs text-slate-400">{match.owner}</span>
+                  <span
+                    className={`text-xs ${
+                      String(match.owner || "").toLowerCase().startsWith("vieras_")
+                        ? "text-slate-500"
+                        : "text-slate-400"
+                    }`}
+                  >
+                    {match.owner}
+                  </span>
                 </div>
 
                 <h3 className="mt-2 text-sm font-semibold text-white">{match.title}</h3>
@@ -422,8 +478,21 @@ export default function MatchPoolPanel({
                 )}
 
                 <div className="mt-3 flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs text-slate-300">
+                  <span
+                    aria-label={`${playerCount} / ${max} pelaajaa${isFull ? ", täynnä" : ""}`}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 font-mono text-xs ${
+                      isFull
+                        ? "border-amber-300/20 bg-amber-300/[0.05] text-amber-100"
+                        : "border-white/[0.07] bg-white/[0.025] text-slate-300"
+                    }`}
+                  >
+                    <Users className="h-3 w-3 text-slate-500" />
                     {playerCount}/{max}
+                    {isFull && (
+                      <span className="font-sans text-[9px] font-semibold uppercase tracking-wide">
+                        täynnä
+                      </span>
+                    )}
                   </span>
 
                   <div className="flex items-center gap-1.5">
@@ -434,7 +503,7 @@ export default function MatchPoolPanel({
                           event.stopPropagation();
                           onLeaveMatch?.(match.id);
                         }}
-                        className="rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-xs text-slate-200 hover:bg-white/[0.1]"
+                        className="rounded-lg border border-rose-300/20 bg-rose-300/[0.04] px-2.5 py-1 text-xs font-medium text-rose-100 hover:border-rose-300/35 hover:bg-rose-300/[0.08]"
                       >
                         Poistu
                       </button>
@@ -446,7 +515,7 @@ export default function MatchPoolPanel({
                           event.stopPropagation();
                           onJoinMatch?.(match.id);
                         }}
-                        className="rounded-lg bg-teal-500/20 px-2.5 py-1 text-xs font-semibold text-teal-200 hover:bg-teal-500/30 disabled:opacity-40"
+                        className="rounded-lg border border-teal-300/25 bg-teal-300/[0.08] px-2.5 py-1 text-xs font-semibold text-teal-100 hover:bg-teal-300/[0.14] disabled:cursor-not-allowed disabled:opacity-40"
                       >
                         Liity
                       </button>

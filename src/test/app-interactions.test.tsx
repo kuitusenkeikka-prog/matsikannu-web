@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App.jsx';
 
@@ -152,6 +152,78 @@ describe('App live interactions', () => {
     expect(screen.getByText('allu liittyi kanavalle.')).toBeInTheDocument();
   });
 
+  it('uses semantic styles for system events, guests, self, bot, and mentions', () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'steam_player' }));
+    act(() =>
+      socket.receive({
+        type: 'users',
+        room: '#matsi',
+        users: [
+          { nick: 'MatsiBot', role: 'op' },
+          { nick: 'steam_player', role: 'normal' },
+          { nick: 'vieras_1234', role: 'normal' },
+          { nick: 'jere', role: 'normal' },
+        ],
+      }),
+    );
+    act(() =>
+      socket.receive({
+        type: 'room_joined',
+        room: '#matsi',
+        history: [
+          { id: 'join', type: 'system', room: '#matsi', text: 'jere liittyi kanavalle.' },
+          { id: 'leave', type: 'system', room: '#matsi', text: 'vieras_1234 poistui.' },
+          {
+            id: 'info',
+            type: 'system',
+            room: '#matsi',
+            text: 'Yhdistetty WebSocket-palvelimeen. Komennot: /nick, /join.',
+          },
+        ],
+      }),
+    );
+    act(() =>
+      socket.receive({
+        type: 'chat',
+        nick: 'vieras_1234',
+        room: '#matsi',
+        text: 'Hei @steam_player!',
+      }),
+    );
+    act(() =>
+      socket.receive({
+        type: 'chat',
+        nick: 'MatsiBot',
+        room: '#matsi',
+        text: 'Aula luotu.',
+      }),
+    );
+
+    expect(screen.getByText('jere liittyi kanavalle.').closest('[data-system-kind]'))
+      .toHaveAttribute('data-system-kind', 'join');
+    expect(screen.getByText('jere liittyi kanavalle.').closest('[data-system-kind]'))
+      .toHaveClass('border-emerald-300/35');
+    expect(screen.getByText('vieras_1234 poistui.').closest('[data-system-kind]'))
+      .toHaveAttribute('data-system-kind', 'leave');
+    expect(screen.getByText('vieras_1234 poistui.').closest('[data-system-kind]'))
+      .toHaveClass('border-rose-300/40');
+    expect(screen.getByText(/Yhdistetty WebSocket-palvelimeen/).closest('[data-system-kind]'))
+      .toHaveAttribute('data-system-kind', 'info');
+
+    expect(screen.getByRole('button', { name: /steam_player.*sinä/i }))
+      .toHaveClass('border-teal-300/35');
+    expect(screen.getAllByRole('button', { name: /vieras_1234/ })[0])
+      .toHaveClass('text-slate-400');
+    expect(screen.getByRole('button', { name: /@MatsiBot/ }))
+      .toHaveClass('border-indigo-300/25');
+    expect(screen.getByText('@steam_player')).toHaveClass('text-amber-200');
+    expect(screen.getByText('Aula luotu.').parentElement)
+      .toHaveTextContent('BOT');
+  });
+
   it('keeps invite posting disabled in a direct message', () => {
     render(<App />);
     const socket = SocketMock.instances[0]!;
@@ -265,6 +337,67 @@ describe('App live interactions', () => {
       '/kirjaudu',
     );
     expect(screen.getByRole('button', { name: 'Mykistä ilmoitusäänet' })).toBeInTheDocument();
+  });
+
+  it('opens a themed DM picker, filters contacts, and opens a selected conversation without prompt', async () => {
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue(null);
+    render(<App />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    act(() =>
+      socket.receive({
+        type: 'users',
+        room: '#matsi',
+        users: [
+          { nick: 'MatsiBot', role: 'op' },
+          { nick: 'samu', role: 'normal' },
+          { nick: 'jere', role: 'normal' },
+          { nick: 'vieras_1234', role: 'normal' },
+          { nick: 'steam_player', role: 'normal' },
+        ],
+      }),
+    );
+    act(() =>
+      socket.receive({ type: 'dm', from: 'allu', to: 'samu', text: 'Vanha keskustelu' }),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Aloita uusi DM' }));
+    const dialog = screen.getByRole('dialog', { name: 'Aloita uusi DM' });
+    expect(dialog).toHaveTextContent('Paikalla');
+    expect(dialog).toHaveTextContent('Aiempi DM');
+    expect(within(dialog).getByText('Botti')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Tili')).toHaveLength(3);
+    expect(within(dialog).getByText('Vieras')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole('textbox', { name: 'DM-käyttäjän nimimerkki' }), {
+      target: { value: 'jer' },
+    });
+    expect(within(dialog).getByRole('button', { name: 'Valitse DM-kontakti jere' }))
+      .toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Valitse DM-kontakti steam_player' }))
+      .not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Valitse DM-kontakti jere' }));
+
+    expect(screen.queryByRole('dialog', { name: 'Aloita uusi DM' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'jere' })).toBeInTheDocument();
+    expect(promptSpy).not.toHaveBeenCalled();
+    promptSpy.mockRestore();
+  });
+
+  it('cancels the DM picker with Escape and keeps empty submission disabled', () => {
+    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValue(null);
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Aloita uusi DM' }));
+    expect(screen.getByRole('button', { name: 'Avaa DM' })).toBeDisabled();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Aloita uusi DM' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '#matsi' })).toBeInTheDocument();
+    expect(promptSpy).not.toHaveBeenCalled();
+    promptSpy.mockRestore();
   });
 
   it('shows leaderboard profiles and lets authenticated users add and remove rep', async () => {

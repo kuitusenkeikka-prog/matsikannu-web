@@ -36,7 +36,12 @@ describe('Matsikannun tilinäkymä', () => {
       'true',
     );
     expect(screen.queryByRole('textbox', { name: /Viesti kanavalle/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Takaisin chattiin' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Jatka vieraana →' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Jatka vieraana', exact: true })).toHaveAttribute(
+      'href',
+      '/',
+    );
+    expect(screen.queryByRole('link', { name: 'Takaisin chattiin →' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Esittely' })).toHaveAttribute(
       'href',
       '/esittely',
@@ -100,6 +105,9 @@ describe('Matsikannun tilinäkymä', () => {
 
     const steamLink = await screen.findByRole('link', { name: 'Kirjaudu Steamilla' });
     expect(steamLink.getAttribute('href')).toMatch(/\/api\/auth\/steam$/);
+    expect(
+      screen.getByText('Steamilla voi kirjautua olemassa olevalle tilille tai luoda uuden.'),
+    ).toBeInTheDocument();
   });
 
   it('shows Steam linking status and an attach action for an authenticated account', async () => {
@@ -118,6 +126,9 @@ describe('Matsikannun tilinäkymä', () => {
     render(<App />);
 
     expect(await screen.findByRole('heading', { name: 'samu' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Takaisin chattiin →' })).toHaveAttribute('href', '/');
+    expect(screen.queryByRole('link', { name: 'Jatka vieraana', exact: true }))
+      .not.toBeInTheDocument();
     expect(screen.getByText('Ei liitetty')).toBeInTheDocument();
     const linkSteam = screen.getByRole('link', { name: 'Liitä Steam-tili' });
     expect(linkSteam).toHaveAttribute('href', expect.stringMatching(/\/api\/auth\/steam$/));

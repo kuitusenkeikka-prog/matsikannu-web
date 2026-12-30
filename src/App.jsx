@@ -10,6 +10,7 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  Search,
   Send,
   Settings,
   ShieldCheck,
@@ -61,6 +62,23 @@ function dedupeConsecutiveRoomJoins(messages) {
   });
 }
 
+function getSystemMessageKind(text) {
+  if (/\b(?:poistui|lähti)\b|yhteys\s+(?:katkesi|katkaistiin)|disconnected/i.test(text)) {
+    return "leave";
+  }
+  if (/liittyi\s+(?:kanavalle|huoneeseen)/i.test(text)) return "join";
+  return "info";
+}
+
+function isGuestNick(nick) {
+  return typeof nick === "string" && nick.toLowerCase().startsWith("vieras_");
+}
+
+function getDmRole(nick) {
+  if (nick === "MatsiBot") return "Botti";
+  return isGuestNick(nick) ? "Vieras" : "Tili";
+}
+
 function playNotificationTone(kind) {
   if (typeof window === "undefined") return;
   const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -102,6 +120,9 @@ function IrcWorkspace() {
   const [topicDraft, setTopicDraft] = useState("");
   const [nickModalOpen, setNickModalOpen] = useState(false);
   const [nickDraft, setNickDraft] = useState("");
+  const [dmPickerOpen, setDmPickerOpen] = useState(false);
+  const [dmPickerQuery, setDmPickerQuery] = useState("");
+  const [dmPickerError, setDmPickerError] = useState("");
   const [showAllUsers, setShowAllUsers] = useState(false);
   const [railPanel, setRailPanel] = useState(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
@@ -127,6 +148,7 @@ function IrcWorkspace() {
   const [wsAddressError, setWsAddressError] = useState("");
 
   const feedEndRef = useRef(null);
+  const dmPickerInputRef = useRef(null);
   const railRootRef = useRef(null);
   const lastSoundedNotificationRef = useRef(null);
 
@@ -154,6 +176,32 @@ function IrcWorkspace() {
     : ws.users;
 
   const dmPeers = [...new Set([...Object.keys(dms || {}), ...(activeDm ? [activeDm] : [])])];
+  const dmCandidateMap = new Map();
+  for (const [nick, source] of [
+    ...users.map((user) => [
+      typeof user === "string" ? user : user?.nick,
+      "Paikalla",
+    ]),
+    ...dmPeers.map((peer) => [peer, "Aiempi DM"]),
+  ]) {
+    if (
+      typeof nick === "string" &&
+      nick.trim() &&
+      nick.toLowerCase() !== currentNick.toLowerCase()
+    ) {
+      const key = nick.toLowerCase();
+      const existing = dmCandidateMap.get(key);
+      if (existing) {
+        existing.source = "Paikalla · aiempi DM";
+      } else {
+        dmCandidateMap.set(key, { nick, source });
+      }
+    }
+  }
+  const dmCandidates = [...dmCandidateMap.values()];
+  const filteredDmCandidates = dmCandidates.filter((candidate) =>
+    candidate.nick.toLowerCase().includes(dmPickerQuery.trim().toLowerCase()),
+  );
   const activeMessages = activeDm ? dms[activeDm] || [] : ws.messages;
   const visibleMessages = activeDm
     ? activeMessages
@@ -235,6 +283,19 @@ function IrcWorkspace() {
   }, [repToast]);
 
   useEffect(() => {
+    if (!dmPickerOpen) return undefined;
+    dmPickerInputRef.current?.focus();
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setDmPickerOpen(false);
+        setDmPickerError("");
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [dmPickerOpen]);
+
+  useEffect(() => {
     if (railPanel !== "leaderboard") return undefined;
     let active = true;
     fetch(`${AUTH_API_BASE_URL}/api/leaderboard?limit=25`, {
@@ -286,6 +347,36 @@ function IrcWorkspace() {
   const handleOpenDm = (peer) => {
     if (!peer || demoMode) return;
     ws.openDm(peer);
+  };
+
+  const openDmPicker = () => {
+    setRailPanel(null);
+    setDmPickerQuery("");
+    setDmPickerError("");
+    setDmPickerOpen(true);
+  };
+
+  const selectDmPeer = (peer) => {
+    const target = peer.trim();
+    if (!target) return;
+    if (target.toLowerCase() === currentNick.toLowerCase()) {
+      setDmPickerError("Et voi avata keskustelua itsesi kanssa.");
+      return;
+    }
+    if (target.toLowerCase() === "matsibot") {
+      setDmPickerError("MatsiBot ei ota vastaan yksityisviestejä.");
+      return;
+    }
+    handleOpenDm(target);
+    setDmPickerOpen(false);
+    setDmPickerError("");
+  };
+
+  const submitDmPicker = (event) => {
+    event.preventDefault();
+    const target = dmPickerQuery.trim();
+    if (!target) return;
+    selectDmPeer(target);
   };
 
   const toggleRailPanel = (panel) => {
@@ -831,9 +922,31 @@ function IrcWorkspace() {
                 ))}
               </div>
             ) : (
-              <p className="px-4 py-5 text-xs leading-5 text-slate-400">
-                Ei avoimia yksityiskeskusteluja vielä.
-              </p>
+              <div className="px-4 py-5">
+                <p className="text-xs leading-5 text-slate-400">
+                  Ei avoimia yksityiskeskusteluja vielä.
+                </p>
+                <button
+                  type="button"
+                  onClick={openDmPicker}
+                  className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-sky-300/25 bg-sky-300/[0.06] px-3 py-2 text-xs font-medium text-sky-100 hover:bg-sky-300/[0.1]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Aloita uusi DM
+                </button>
+              </div>
+            )}
+            {dmPeers.length > 0 && (
+              <div className="border-t border-white/10 p-2">
+                <button
+                  type="button"
+                  onClick={openDmPicker}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-sky-300/20 bg-sky-300/[0.04] px-3 py-2 text-xs font-medium text-sky-100 hover:bg-sky-300/[0.09]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Aloita uusi DM
+                </button>
+              </div>
             )}
           </section>
         )}
@@ -1346,10 +1459,18 @@ function IrcWorkspace() {
                             : "katkennut"
                       }`
                 }
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-xs"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${
+                  demoMode
+                    ? "border-amber-300/25 bg-amber-300/[0.07] text-amber-100"
+                    : ws.status === "connected"
+                      ? "border-emerald-300/25 bg-emerald-300/[0.06] text-emerald-100"
+                      : ws.status === "connecting"
+                        ? "border-sky-300/20 bg-sky-300/[0.04] text-sky-100"
+                        : "border-rose-300/20 bg-rose-300/[0.04] text-rose-100"
+                }`}
               >
                 <span
-                  className={`h-2 w-2 rounded-full ${
+                  className={`h-2 w-2 rounded-full ring-2 ring-black/10 ${
                     demoMode
                       ? "bg-amber-400"
                       : ws.status === "connected"
@@ -1379,7 +1500,11 @@ function IrcWorkspace() {
             <button
               type="button"
               onClick={toggleDemoMode}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 py-1.5 text-xs text-slate-300"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs ${
+                demoMode
+                  ? "border-amber-300/25 bg-amber-300/[0.07] text-amber-100"
+                  : "border-amber-300/15 bg-amber-300/[0.035] text-amber-200 hover:bg-amber-300/[0.08]"
+              }`}
             >
               <ShieldCheck className="h-3.5 w-3.5" />
               {demoMode ? "Poistu esittelystä" : "Paikallinen esittely"}
@@ -1454,10 +1579,9 @@ function IrcWorkspace() {
 
           <button
             type="button"
-            onClick={() => {
-              const target = prompt("Kenen kanssa avataan DM?");
-              if (target?.trim()) handleOpenDm(target.trim());
-            }}
+            onClick={openDmPicker}
+            aria-label="Aloita uusi DM"
+            title="Aloita uusi DM"
             className="ml-1 inline-flex h-6 w-6 items-center justify-center rounded-md text-slate-400 hover:bg-white/10"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -1499,6 +1623,7 @@ function IrcWorkspace() {
                   const role = typeof u === "string" ? "normal" : u.role;
                   const isBot = nickName === "MatsiBot";
                   const isSelf = nickName?.toLowerCase() === currentNick.toLowerCase();
+                  const isGuest = isGuestNick(nickName);
                   return (
                     <button
                       key={nickName}
@@ -1507,14 +1632,25 @@ function IrcWorkspace() {
                       onClick={() => handleOpenDm(nickName)}
                       className={`rounded-md px-2 py-0.5 ${
                         isSelf
-                          ? "bg-teal-500/15 text-teal-200 ring-1 ring-teal-400/30"
+                          ? "border border-teal-300/35 bg-teal-500/15 text-teal-100 ring-1 ring-teal-400/20"
                           : isBot
-                            ? "bg-white/[0.03] text-slate-400"
-                            : "bg-white/[0.05] text-slate-200 hover:bg-white/[0.12]"
+                            ? "border border-indigo-300/25 bg-indigo-400/[0.08] text-indigo-200"
+                            : isGuest
+                              ? "border border-white/[0.04] bg-white/[0.025] text-slate-400 hover:border-white/10 hover:bg-white/[0.05]"
+                              : "border border-white/[0.06] bg-white/[0.05] text-slate-200 hover:border-teal-300/20 hover:bg-white/[0.08]"
                       }`}
                     >
-                      {role === "op" ? `@${nickName}` : nickName}
-                      {isSelf ? " (sinä)" : ""}
+                      <span>{role === "op" ? `@${nickName}` : nickName}</span>
+                      {isBot && (
+                        <span className="ml-1 rounded border border-indigo-300/25 bg-indigo-400/10 px-1 py-0.5 text-[8px] font-bold tracking-wide text-indigo-200">
+                          BOT
+                        </span>
+                      )}
+                      {isSelf && (
+                        <span className="ml-1 text-[9px] font-semibold uppercase tracking-wide text-teal-200">
+                          sinä
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -1573,15 +1709,34 @@ function IrcWorkspace() {
             {visibleMessages.map((m, index) => {
               const messageKey = `${m.id || `${m.type}-${m.ts || "no-time"}`}-${index}`;
               if (m.type === "system") {
+                const systemKind = getSystemMessageKind(m.text || "");
                 return (
                   <div
                     key={messageKey}
-                    className="flex items-baseline gap-3 py-0.5 text-xs text-slate-400"
+                    data-system-kind={systemKind}
+                    className={`flex items-baseline gap-3 rounded-r-md border-l-2 py-1 pl-2 text-xs ${
+                      systemKind === "leave"
+                        ? "border-rose-300/40 bg-rose-400/[0.035] text-rose-200/90"
+                        : systemKind === "join"
+                          ? "border-emerald-300/35 bg-emerald-300/[0.025] text-emerald-100/70"
+                          : "border-slate-500/30 bg-white/[0.015] text-slate-500"
+                    }`}
                   >
                     <span className="w-11 shrink-0 font-mono text-[11px] text-slate-500">
                       {formatTime(m.ts)}
                     </span>
-                    <span className="text-teal-400">→</span>
+                    <span
+                      aria-hidden="true"
+                      className={
+                        systemKind === "leave"
+                          ? "text-rose-300/70"
+                          : systemKind === "join"
+                            ? "text-emerald-300/70"
+                            : "text-slate-500"
+                      }
+                    >
+                      →
+                    </span>
                     <span>{m.text}</span>
                   </div>
                 );
@@ -1589,6 +1744,8 @@ function IrcWorkspace() {
 
               const sender = m.type === "dm" ? m.from : m.nick;
               const isSelf = sender?.toLowerCase() === currentNick.toLowerCase();
+              const isBot = sender === "MatsiBot";
+              const isGuest = isGuestNick(sender);
               return (
                 <div
                   key={messageKey}
@@ -1601,12 +1758,40 @@ function IrcWorkspace() {
                     type="button"
                     onClick={() => !isSelf && handleOpenDm(sender)}
                     className={`shrink-0 font-semibold ${
-                      isSelf ? "text-teal-300" : "text-sky-300 hover:underline"
+                      isSelf
+                        ? "text-teal-200"
+                        : isBot
+                          ? "text-indigo-300"
+                          : isGuest
+                            ? "text-slate-400 hover:text-slate-300"
+                            : "text-sky-300 hover:underline"
                     }`}
                   >
                     &lt;{sender}&gt;
                   </button>
-                  <span className="break-words text-slate-100">{m.text}</span>
+                  {isBot && (
+                    <span className="shrink-0 rounded border border-indigo-300/25 bg-indigo-400/[0.08] px-1 py-0.5 text-[8px] font-bold tracking-wide text-indigo-200">
+                      BOT
+                    </span>
+                  )}
+                  <span className="break-words text-slate-100">
+                    {String(m.text || "").split(/(@[\w-]+)/g).map((part, partIndex) =>
+                      part.startsWith("@") ? (
+                        <span
+                          key={`${part}-${partIndex}`}
+                          className={
+                            part.slice(1).toLowerCase() === currentNick.toLowerCase()
+                              ? "rounded bg-amber-300/10 px-0.5 font-semibold text-amber-200"
+                              : "font-medium text-sky-300"
+                          }
+                        >
+                          {part}
+                        </span>
+                      ) : (
+                        part
+                      ),
+                    )}
+                  </span>
                 </div>
               );
             })}
@@ -1670,6 +1855,151 @@ function IrcWorkspace() {
             onClose={() => setPoolOpen(false)}
           />
         </>
+      )}
+
+      {dmPickerOpen && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setDmPickerOpen(false);
+              setDmPickerError("");
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="dm-picker-title"
+            className="flex max-h-[min(88dvh,38rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0c121a] shadow-2xl shadow-black/60"
+          >
+            <header className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3.5">
+              <div>
+                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-sky-300">
+                  Yksityisviesti
+                </p>
+                <h2 id="dm-picker-title" className="mt-1 text-base font-semibold text-white">
+                  Aloita uusi DM
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Valitse paikalla oleva käyttäjä tai kirjoita nimimerkki.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Sulje DM-valinta"
+                onClick={() => {
+                  setDmPickerOpen(false);
+                  setDmPickerError("");
+                }}
+                className="rounded-md p-1 text-slate-400 hover:bg-white/5 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </header>
+            <form onSubmit={submitDmPicker} className="shrink-0 border-b border-white/10 p-4">
+              <label className="block text-xs font-medium text-slate-300">
+                Nimimerkki
+                <div className="mt-1.5 flex items-center gap-2 rounded-lg border border-white/10 bg-[#080c10] px-3 focus-within:border-sky-300/40">
+                  <Search className="h-4 w-4 shrink-0 text-slate-500" />
+                  <input
+                    ref={dmPickerInputRef}
+                    type="text"
+                    autoComplete="off"
+                    maxLength={20}
+                    value={dmPickerQuery}
+                    onChange={(event) => {
+                      setDmPickerQuery(event.target.value);
+                      setDmPickerError("");
+                    }}
+                    placeholder="Kirjoita nimimerkki..."
+                    aria-label="DM-käyttäjän nimimerkki"
+                    className="min-w-0 flex-1 bg-transparent py-2.5 text-sm text-white outline-none placeholder:text-slate-600"
+                  />
+                </div>
+              </label>
+              {dmPickerError && (
+                <p role="alert" className="mt-2 text-xs text-rose-200">
+                  {dmPickerError}
+                </p>
+              )}
+              <div className="mt-3 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDmPickerOpen(false);
+                    setDmPickerError("");
+                  }}
+                  className="rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/[0.05]"
+                >
+                  Peruuta
+                </button>
+                <button
+                  type="submit"
+                  disabled={!dmPickerQuery.trim()}
+                  className="rounded-lg bg-sky-300 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-200 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Avaa DM
+                </button>
+              </div>
+            </form>
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                Paikalla ja aiemmat DM:t
+              </p>
+              {filteredDmCandidates.length ? (
+                <ul className="space-y-0.5">
+                  {filteredDmCandidates.map((candidate) => {
+                    const role = getDmRole(candidate.nick);
+                    const disabled = role === "Botti";
+                    const roleClass =
+                      role === "Botti"
+                        ? "border-indigo-300/25 bg-indigo-400/[0.08] text-indigo-200"
+                        : role === "Vieras"
+                          ? "border-white/10 bg-white/[0.04] text-slate-400"
+                          : "border-teal-300/20 bg-teal-300/[0.06] text-teal-100";
+                    return (
+                      <li key={candidate.nick.toLowerCase()}>
+                        <button
+                          type="button"
+                          aria-label={`Valitse DM-kontakti ${candidate.nick}`}
+                          disabled={disabled}
+                          onClick={() => selectDmPeer(candidate.nick)}
+                          className="flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/[0.05] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span
+                              className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg border text-[10px] font-bold ${roleClass}`}
+                            >
+                              {candidate.nick.slice(0, 2).toUpperCase()}
+                            </span>
+                            <span className="min-w-0">
+                              <span className="block truncate text-xs font-medium text-slate-100">
+                                {candidate.nick}
+                              </span>
+                              <span className="mt-0.5 block text-[10px] text-slate-500">
+                                {candidate.source}
+                              </span>
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded-full border px-2 py-0.5 text-[9px] font-semibold ${roleClass}`}
+                          >
+                            {role}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="px-3 py-4 text-xs text-slate-500">
+                  Ei vastaavia käyttäjiä. Voit avata DM:n kirjoittamalla nimimerkin.
+                </p>
+              )}
+            </div>
+          </section>
+        </div>
       )}
 
       {nickModalOpen && (

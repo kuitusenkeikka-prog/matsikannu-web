@@ -174,6 +174,57 @@ describe('Matsipoolin luonti', () => {
     expect(screen.queryByText(discordUrl)).not.toBeInTheDocument();
   });
 
+  it('uses distinct game colors and clear full-lobby and leave states', () => {
+    render(
+      <MatchPoolPanel
+        currentNick="samu"
+        matches={[
+          {
+            id: 'cs2',
+            game: 'CS2',
+            title: 'Premier',
+            owner: 'jere',
+            players: 5,
+            maxPlayers: 5,
+            members: ['jere', 'allu', 'mika', 'teemu', 'niko'],
+          },
+          {
+            id: 'lol',
+            game: 'LoL',
+            title: 'ARAM',
+            owner: 'vieras_1234',
+            players: 2,
+            maxPlayers: 5,
+            members: ['vieras_1234', 'samu'],
+          },
+          {
+            id: 'retro',
+            game: 'Retro',
+            title: 'Old game',
+            owner: 'jere',
+            players: 1,
+            maxPlayers: 4,
+            members: ['jere'],
+          },
+        ]}
+      />,
+    );
+
+    const cs2Card = screen.getByRole('group', { name: 'Avaa aulan tiedot: Premier' });
+    const lolCard = screen.getByRole('group', { name: 'Avaa aulan tiedot: ARAM' });
+    const retroCard = screen.getByRole('group', { name: 'Avaa aulan tiedot: Old game' });
+    expect(cs2Card).toHaveClass('border-l-amber-300/70');
+    expect(lolCard).toHaveClass('border-l-sky-300/70');
+    expect(retroCard).toHaveClass('border-l-violet-300/70');
+    expect(within(cs2Card).getByLabelText('5 / 5 pelaajaa, täynnä')).toBeInTheDocument();
+    expect(within(cs2Card).getByText('täynnä')).toBeInTheDocument();
+    expect(within(lolCard).getByRole('button', { name: 'Poistu' }))
+      .toHaveClass('text-rose-100');
+    expect(within(retroCard).getByRole('button', { name: 'Liity' }))
+      .toHaveClass('text-teal-100');
+    expect(within(lolCard).getAllByText('vieras_1234')[0]).toHaveClass('text-slate-500');
+  });
+
   it('does not expose an invalid lobby Discord URL in the view or invite callback', () => {
     const onPostInvite = vi.fn();
     render(
