@@ -308,4 +308,186 @@ describe('App live interactions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Profiili: samu' }));
     expect(await screen.findByText('Vieras')).toBeInTheDocument();
   });
+
+  it('saves profile CS2 ranks and renders the returned badges', async () => {
+    const savedUser = {
+      username: 'samu',
+      email: 'samu@example.test',
+      faceitLevel: null,
+      faceitElo: null,
+      premierRating: null,
+      rankUpdatedAt: null,
+    };
+    const fetchMock = vi.fn().mockImplementation(
+      (url: string, options?: RequestInit) => {
+        const user =
+          url.endsWith('/api/auth/profile/ranks') && options?.body
+            ? {
+                ...savedUser,
+                ...JSON.parse(String(options.body)),
+                rankUpdatedAt: 123,
+              }
+            : savedUser;
+        return Promise.resolve({
+          ok: true,
+          json: async () =>
+            url.endsWith('/api/auth/me')
+              ? { authenticated: true, user }
+              : { user },
+        });
+      },
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Profiili: samu' }));
+    await screen.findByText('Tili · samu');
+    fireEvent.change(screen.getByLabelText('FACEIT-taso'), {
+      target: { value: '10' },
+    });
+    fireEvent.change(screen.getByLabelText('FACEIT Elo'), {
+      target: { value: '5000' },
+    });
+    fireEvent.change(screen.getByLabelText('Premier-rating'), {
+      target: { value: '45000' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Tallenna tasot' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('CS2-tasot tallennettu.');
+    expect(screen.getByLabelText('Tallennetut CS2-tasot')).toHaveTextContent('FACEIT 10');
+    expect(screen.getByLabelText('Tallennetut CS2-tasot')).toHaveTextContent('5000 Elo');
+    expect(screen.getByLabelText('Tallennetut CS2-tasot')).toHaveTextContent(
+      'Premier 45000',
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/auth/profile/ranks'),
+      expect.objectContaining({
+        method: 'PATCH',
+        credentials: 'include',
+        body: JSON.stringify({
+          faceitLevel: 10,
+          faceitElo: 5000,
+          premierRating: 45000,
+        }),
+      }),
+    );
+  });
+
+  it('syncs FACEIT ranks and displays verified status when enabled', async () => {
+    const user = {
+      username: 'samu',
+      steamId: null,
+      faceitLevel: null,
+      faceitElo: null,
+      premierRating: null,
+      faceit_nickname: null,
+      faceit_player_id: null,
+      rank_source: null,
+      faceit_synced_at: null,
+    };
+    const syncedUser = {
+      ...user,
+      faceitLevel: 9,
+      faceitElo: 2520,
+      faceit_nickname: 'VerifiedPlayer',
+      faceit_player_id: 'player-1',
+      rank_source: 'faceit_api',
+      faceit_synced_at: 1700000000000,
+      rankUpdatedAt: 1700000000000,
+    };
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () =>
+          url.endsWith('/api/auth/me')
+            ? { authenticated: true, user, faceit_sync_enabled: true }
+            : { user: syncedUser },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Profiili: samu' }));
+    await screen.findByText('Tili · samu');
+
+    fireEvent.change(screen.getByLabelText('FACEIT-nimimerkki'), {
+      target: { value: 'manual-nickname' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Hae FACEIT API:sta' }));
+
+    expect(await screen.findByText('FACEIT-tiedot synkronoitu.')).toBeInTheDocument();
+    expect(screen.getByText('Varmennettu')).toBeInTheDocument();
+    expect(screen.getByText(/^Synkronoitu\s/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Tallennetut CS2-tasot')).toHaveTextContent('FACEIT 9');
+    expect(screen.getByLabelText('Tallennetut CS2-tasot')).toHaveTextContent('2520 Elo');
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/profile/faceit-sync'),
+      expect.objectContaining({
+        method: 'POST',
+        credentials: 'include',
+        body: JSON.stringify({ nickname: 'manual-nickname' }),
+      }),
+    );
+  });
+
+  it('shows FACEIT not-found and rate-limit errors while retaining manual editing', async () => {
+    let responseStatus = 404;
+    let responseMessage = 'FACEIT-pelaajaa ei löytynyt.';
+    const user = {
+      username: 'samu',
+      faceitLevel: null,
+      faceitElo: null,
+      premierRating: null,
+      rank_source: null,
+      faceit_synced_at: null,
+    };
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith('/api/auth/me')
+          ? {
+              ok: true,
+              json: async () => ({
+                authenticated: true,
+                user,
+                faceit_sync_enabled: true,
+              }),
+            }
+          : {
+              ok: false,
+              status: responseStatus,
+              json: async () => ({ error: responseMessage }),
+            },
+      ),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Profiili: samu' }));
+    await screen.findByText('Tili · samu');
+    fireEvent.change(screen.getByLabelText('FACEIT-nimimerkki'), {
+      target: { value: 'missing-player' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Hae FACEIT API:sta' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'FACEIT-pelaajaa ei löytynyt.',
+    );
+    expect(screen.getByRole('button', { name: 'Tallenna tasot' })).toBeEnabled();
+
+    responseStatus = 429;
+    responseMessage = 'FACEIT API rajoitti pyyntöjä. Yritä myöhemmin uudelleen.';
+    fireEvent.click(screen.getByRole('button', { name: 'Hae FACEIT API:sta' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        'FACEIT API rajoitti pyyntöjä.',
+      ),
+    );
+    expect(screen.getByRole('button', { name: 'Tallenna tasot' })).toBeEnabled();
+  });
 });

@@ -36,6 +36,14 @@ function formatTime(ts) {
   });
 }
 
+function rankDraftFromUser(user) {
+  return {
+    faceitLevel: user?.faceitLevel == null ? "" : String(user.faceitLevel),
+    faceitElo: user?.faceitElo == null ? "" : String(user.faceitElo),
+    premierRating: user?.premierRating == null ? "" : String(user.premierRating),
+  };
+}
+
 function dedupeConsecutiveRoomJoins(messages) {
   return messages.filter((message, index) => {
     const previous = messages[index - 1];
@@ -99,6 +107,15 @@ function IrcWorkspace() {
   const [accountUser, setAccountUser] = useState(null);
   const [accountStatus, setAccountStatus] = useState("checking");
   const [profileError, setProfileError] = useState("");
+  const [rankDraft, setRankDraft] = useState(rankDraftFromUser(null));
+  const [rankBusy, setRankBusy] = useState(false);
+  const [rankError, setRankError] = useState("");
+  const [rankNotice, setRankNotice] = useState("");
+  const [faceitSyncEnabled, setFaceitSyncEnabled] = useState(false);
+  const [faceitSyncNickname, setFaceitSyncNickname] = useState("");
+  const [faceitSyncBusy, setFaceitSyncBusy] = useState(false);
+  const [faceitSyncError, setFaceitSyncError] = useState("");
+  const [faceitSyncNotice, setFaceitSyncNotice] = useState("");
 
   const feedEndRef = useRef(null);
   const railRootRef = useRef(null);
@@ -156,10 +173,14 @@ function IrcWorkspace() {
         const authenticatedUser = data.authenticated ? data.user : null;
         setAccountUser(authenticatedUser);
         setAccountStatus(authenticatedUser ? "authenticated" : "guest");
+        setRankDraft(rankDraftFromUser(authenticatedUser));
+        setFaceitSyncEnabled(Boolean(data.faceit_sync_enabled));
+        setFaceitSyncNickname(authenticatedUser?.faceit_nickname || "");
       })
       .catch((error) => {
         if (!active) return;
         setAccountStatus("error");
+        setFaceitSyncEnabled(false);
         setProfileError(
           error instanceof TypeError
             ? "Tilitietoja ei voitu ladata. Tarkista yhteys."
@@ -238,6 +259,11 @@ function IrcWorkspace() {
       }
       setAccountUser(null);
       setAccountStatus("guest");
+      setRankDraft(rankDraftFromUser(null));
+      setFaceitSyncEnabled(false);
+      setFaceitSyncNickname("");
+      setFaceitSyncError("");
+      setFaceitSyncNotice("");
       setRailPanel(null);
     } catch (error) {
       setProfileError(
@@ -245,6 +271,97 @@ function IrcWorkspace() {
           ? "Uloskirjautuminen ei onnistunut. Tarkista yhteys."
           : error.message,
       );
+    }
+  };
+
+  const handleSaveRanks = async (event) => {
+    event.preventDefault();
+    setRankError("");
+    setRankNotice("");
+    setRankBusy(true);
+    const payload = {
+      faceitLevel: rankDraft.faceitLevel === "" ? null : Number(rankDraft.faceitLevel),
+      faceitElo: rankDraft.faceitElo === "" ? null : Number(rankDraft.faceitElo),
+      premierRating:
+        rankDraft.premierRating === "" ? null : Number(rankDraft.premierRating),
+    };
+
+    try {
+      const response = await fetch(`${AUTH_API_BASE_URL}/api/auth/profile/ranks`, {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      if (!response.ok) {
+        throw new Error(data.error || "CS2-tasojen tallennus ei onnistunut.");
+      }
+      if (!data.user) {
+        throw new Error("Palvelin ei palauttanut päivitettyä profiilia.");
+      }
+      setAccountUser(data.user);
+      setRankDraft(rankDraftFromUser(data.user));
+      setRankNotice("CS2-tasot tallennettu.");
+    } catch (error) {
+      setRankError(
+        error instanceof TypeError
+          ? "CS2-tasojen tallennus epäonnistui. Tarkista yhteys."
+          : error.message,
+      );
+    } finally {
+      setRankBusy(false);
+    }
+  };
+
+  const changeRankDraft = (field, value) => {
+    setRankDraft((previous) => ({ ...previous, [field]: value }));
+    setRankError("");
+    setRankNotice("");
+  };
+
+  const handleFaceitSync = async () => {
+    setFaceitSyncError("");
+    setFaceitSyncNotice("");
+    setFaceitSyncBusy(true);
+    const nickname = faceitSyncNickname.trim();
+
+    try {
+      const response = await fetch(`${AUTH_API_BASE_URL}/api/profile/faceit-sync`, {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(nickname ? { nickname } : {}),
+      });
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      if (!response.ok) {
+        throw new Error(data.error || "FACEIT-synkronointi epäonnistui.");
+      }
+      if (!data.user) {
+        throw new Error("Palvelin ei palauttanut synkronoitua profiilia.");
+      }
+      setAccountUser(data.user);
+      setRankDraft(rankDraftFromUser(data.user));
+      setFaceitSyncNickname(data.user.faceit_nickname || "");
+      setFaceitSyncNotice("FACEIT-tiedot synkronoitu.");
+    } catch (error) {
+      setFaceitSyncError(
+        error instanceof TypeError
+          ? "FACEIT-synkronointi epäonnistui. Tarkista yhteys."
+          : error.message,
+      );
+    } finally {
+      setFaceitSyncBusy(false);
     }
   };
 
@@ -619,6 +736,172 @@ function IrcWorkspace() {
             )}
             {accountStatus === "authenticated" && accountUser ? (
               <>
+                {(accountUser.faceitLevel != null ||
+                  accountUser.faceitElo != null ||
+                  accountUser.premierRating != null) && (
+                  <div
+                    aria-label="Tallennetut CS2-tasot"
+                    className="mt-4 flex flex-wrap gap-1.5"
+                  >
+                    {accountUser.faceitLevel != null && (
+                      <span className="rounded-full border border-teal-300/20 bg-teal-300/[0.07] px-2 py-1 text-[10px] font-medium text-teal-100">
+                        FACEIT {accountUser.faceitLevel}
+                      </span>
+                    )}
+                    {accountUser.faceitElo != null && (
+                      <span className="rounded-full border border-sky-300/20 bg-sky-300/[0.07] px-2 py-1 text-[10px] font-medium text-sky-100">
+                        {accountUser.faceitElo} Elo
+                      </span>
+                    )}
+                    {accountUser.premierRating != null && (
+                      <span className="rounded-full border border-amber-300/20 bg-amber-300/[0.07] px-2 py-1 text-[10px] font-medium text-amber-100">
+                        Premier {accountUser.premierRating}
+                      </span>
+                    )}
+                  </div>
+                )}
+                <section className="mt-3 rounded-lg border border-white/10 bg-white/[0.02] p-3">
+                  <h3 className="text-xs font-semibold text-slate-200">CS2-tasot</h3>
+                  <form onSubmit={handleSaveRanks} className="mt-2.5 space-y-2.5">
+                    <label className="block text-[10px] font-medium text-slate-400">
+                      FACEIT-taso
+                      <select
+                        aria-label="FACEIT-taso"
+                        value={rankDraft.faceitLevel}
+                        onChange={(event) =>
+                          changeRankDraft("faceitLevel", event.target.value)
+                        }
+                        className="mt-1 w-full rounded-md border border-white/10 bg-[#080c10] px-2 py-1.5 text-xs text-white"
+                      >
+                        <option value="">Ei asetettu</option>
+                        {Array.from({ length: 10 }, (_, index) => index + 1).map(
+                          (level) => (
+                            <option key={level} value={level}>
+                              {level}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block min-w-0 text-[10px] font-medium text-slate-400">
+                        FACEIT Elo
+                        <input
+                          aria-label="FACEIT Elo"
+                          type="number"
+                          min="100"
+                          max="5000"
+                          step="1"
+                          value={rankDraft.faceitElo}
+                          onChange={(event) =>
+                            changeRankDraft("faceitElo", event.target.value)
+                          }
+                          className="mt-1 w-full rounded-md border border-white/10 bg-[#080c10] px-2 py-1.5 text-xs text-white"
+                        />
+                      </label>
+                      <label className="block min-w-0 text-[10px] font-medium text-slate-400">
+                        Premier-rating
+                        <input
+                          aria-label="Premier-rating"
+                          type="number"
+                          min="0"
+                          max="45000"
+                          step="1"
+                          value={rankDraft.premierRating}
+                          onChange={(event) =>
+                            changeRankDraft("premierRating", event.target.value)
+                          }
+                          className="mt-1 w-full rounded-md border border-white/10 bg-[#080c10] px-2 py-1.5 text-xs text-white"
+                        />
+                      </label>
+                    </div>
+                    {rankError && (
+                      <p role="alert" className="text-[11px] leading-4 text-rose-200">
+                        {rankError}
+                      </p>
+                    )}
+                    {rankNotice && (
+                      <p role="status" className="text-[11px] leading-4 text-teal-200">
+                        {rankNotice}
+                      </p>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={rankBusy}
+                      className="w-full rounded-md bg-teal-300 px-2.5 py-2 text-xs font-semibold text-slate-950 disabled:cursor-wait disabled:opacity-50"
+                    >
+                      {rankBusy ? "Tallennetaan..." : "Tallenna tasot"}
+                    </button>
+                  </form>
+                  {faceitSyncEnabled && (
+                    <div className="mt-3 border-t border-white/10 pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="text-[11px] font-semibold text-slate-200">
+                          Hae FACEIT API:sta
+                        </h4>
+                        {accountUser.rank_source === "faceit_api" &&
+                          accountUser.faceit_synced_at && (
+                            <span className="shrink-0 rounded-full border border-emerald-300/20 bg-emerald-300/[0.08] px-2 py-0.5 text-[9px] font-semibold text-emerald-200">
+                              Varmennettu
+                            </span>
+                          )}
+                      </div>
+                      {accountUser.rank_source === "faceit_api" &&
+                        accountUser.faceit_synced_at && (
+                          <p className="mt-1 text-[10px] text-slate-500">
+                            Synkronoitu{" "}
+                            {new Date(accountUser.faceit_synced_at).toLocaleString(
+                              "fi-FI",
+                              { dateStyle: "short", timeStyle: "short" },
+                            )}
+                          </p>
+                        )}
+                      <label className="mt-2 block text-[10px] font-medium text-slate-400">
+                        FACEIT-nimimerkki (valinnainen)
+                        <input
+                          aria-label="FACEIT-nimimerkki"
+                          type="text"
+                          maxLength={50}
+                          value={faceitSyncNickname}
+                          onChange={(event) => {
+                            setFaceitSyncNickname(event.target.value);
+                            setFaceitSyncError("");
+                            setFaceitSyncNotice("");
+                          }}
+                          placeholder={
+                            accountUser.steamId
+                              ? "Tyhjä käyttää linkitettyä Steamia"
+                              : "Kirjoita FACEIT-nimimerkki"
+                          }
+                          className="mt-1 w-full rounded-md border border-white/10 bg-[#080c10] px-2 py-1.5 text-xs text-white placeholder:text-slate-600"
+                        />
+                      </label>
+                      <p className="mt-1 text-[10px] leading-4 text-slate-500">
+                        {accountUser.steamId
+                          ? "Jätä tyhjäksi hakeaksesi linkitetyllä Steam-tilillä."
+                          : "Lisää FACEIT-nimimerkki synkronointia varten."}
+                      </p>
+                      {faceitSyncError && (
+                        <p role="alert" className="mt-2 text-[11px] leading-4 text-rose-200">
+                          {faceitSyncError}
+                        </p>
+                      )}
+                      {faceitSyncNotice && (
+                        <p role="status" className="mt-2 text-[11px] leading-4 text-teal-200">
+                          {faceitSyncNotice}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleFaceitSync}
+                        disabled={faceitSyncBusy || rankBusy}
+                        className="mt-2 w-full rounded-md border border-teal-300/30 bg-teal-300/[0.08] px-2.5 py-2 text-xs font-medium text-teal-100 disabled:cursor-wait disabled:opacity-50"
+                      >
+                        {faceitSyncBusy ? "Haetaan FACEITistä..." : "Hae FACEIT API:sta"}
+                      </button>
+                    </div>
+                  )}
+                </section>
                 <div className="mt-4 rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2.5">
                   <p className="text-[10px] uppercase tracking-wide text-slate-500">Steam</p>
                   <p className="mt-1 break-words text-xs text-slate-200">
