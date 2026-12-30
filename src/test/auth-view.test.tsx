@@ -165,5 +165,6 @@ describe('Matsikannun tilinäkymä', () => {
     ).toHaveTextContent('Steamilla luotiin uusi Matsikannu-tili');
     expect(await screen.findByRole('heading', { name: 'steam_00000001' }))
       .toBeInTheDocument();
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
   });
 });
