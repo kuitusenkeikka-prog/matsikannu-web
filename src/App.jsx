@@ -1,5 +1,6 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import {
+  Award,
   Bell,
   Gamepad2,
   Hash,
@@ -116,6 +117,11 @@ function IrcWorkspace() {
   const [faceitSyncBusy, setFaceitSyncBusy] = useState(false);
   const [faceitSyncError, setFaceitSyncError] = useState("");
   const [faceitSyncNotice, setFaceitSyncNotice] = useState("");
+  const [leaderboard, setLeaderboard] = useState([]);
+  const [leaderboardProfile, setLeaderboardProfile] = useState(null);
+  const [leaderboardLoading, setLeaderboardLoading] = useState(false);
+  const [leaderboardBusyId, setLeaderboardBusyId] = useState(null);
+  const [leaderboardError, setLeaderboardError] = useState("");
 
   const feedEndRef = useRef(null);
   const railRootRef = useRef(null);
@@ -219,6 +225,47 @@ function IrcWorkspace() {
   }, [railPanel]);
 
   useEffect(() => {
+    if (railPanel !== "leaderboard") return undefined;
+    let active = true;
+    fetch(`${AUTH_API_BASE_URL}/api/leaderboard?limit=25`, {
+      credentials: "include",
+    })
+      .then(async (response) => {
+        let data = {};
+        try {
+          data = await response.json();
+        } catch {
+          data = {};
+        }
+        if (!response.ok) {
+          throw new Error(data.error || "Leaderboardia ei voitu ladata.");
+        }
+        if (!Array.isArray(data.players)) {
+          throw new Error("Palvelin palautti virheellisen leaderboardin.");
+        }
+        return data.players;
+      })
+      .then((players) => {
+        if (active) setLeaderboard(players);
+      })
+      .catch((error) => {
+        if (active) {
+          setLeaderboardError(
+            error instanceof TypeError
+              ? "Leaderboardia ei voitu ladata. Tarkista yhteys."
+              : error.message,
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setLeaderboardLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [railPanel]);
+
+  useEffect(() => {
     feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeMessages.length, activeDm, currentRoom]);
 
@@ -235,6 +282,10 @@ function IrcWorkspace() {
     const opening = railPanel !== panel;
     if (panel === "notifications" && opening && !demoMode) {
       ws.markNotificationsRead();
+    }
+    if (panel === "leaderboard" && opening) {
+      setLeaderboardLoading(true);
+      setLeaderboardError("");
     }
     setRailPanel(opening ? panel : null);
   };
@@ -362,6 +413,71 @@ function IrcWorkspace() {
       );
     } finally {
       setFaceitSyncBusy(false);
+    }
+  };
+
+  const handleRep = async (player) => {
+    if (accountStatus !== "authenticated" || !accountUser) {
+      setLeaderboardError("Kirjaudu tilille antaaksesi +repin.");
+      return;
+    }
+    if (
+      player.id === accountUser.id ||
+      player.username.toLowerCase() === accountUser.username.toLowerCase()
+    ) {
+      setLeaderboardError("Et voi antaa +repiä itsellesi.");
+      return;
+    }
+
+    setLeaderboardError("");
+    setLeaderboardBusyId(player.id);
+    try {
+      const response = await fetch(
+        `${AUTH_API_BASE_URL}/api/users/${encodeURIComponent(player.id)}/rep`,
+        {
+          method: player.viewer_has_repped ? "DELETE" : "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          ...(player.viewer_has_repped ? {} : { body: "{}" }),
+        },
+      );
+      let data = {};
+      try {
+        data = await response.json();
+      } catch {
+        data = {};
+      }
+      if (!response.ok) {
+        throw new Error(data.error || "+repin päivitys ei onnistunut.");
+      }
+      const updatePlayer = (candidate) =>
+        candidate?.id === player.id
+          ? {
+              ...candidate,
+              rep_count: data.rep_count,
+              viewer_has_repped: data.viewer_has_repped,
+            }
+          : candidate;
+      setLeaderboard((players) =>
+        players
+          .map(updatePlayer)
+          .sort(
+            (left, right) =>
+              right.rep_count - left.rep_count ||
+              left.username.localeCompare(right.username, undefined, {
+                sensitivity: "base",
+              }),
+          ),
+      );
+      setLeaderboardProfile(updatePlayer);
+    } catch (error) {
+      setLeaderboardError(
+        error instanceof TypeError
+          ? "+repin päivitys epäonnistui. Tarkista yhteys."
+          : error.message,
+      );
+    } finally {
+      setLeaderboardBusyId(null);
     }
   };
 
@@ -499,6 +615,24 @@ function IrcWorkspace() {
                   {matches.length}
                 </span>
               )}
+            </button>
+            <button
+              type="button"
+              data-rail-trigger="leaderboard"
+              onClick={() => {
+                setLeaderboardProfile(null);
+                toggleRailPanel("leaderboard");
+              }}
+              aria-label="Leaderboard"
+              aria-expanded={railPanel === "leaderboard"}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                railPanel === "leaderboard"
+                  ? "bg-amber-400/15 text-amber-200"
+                  : "text-slate-400 hover:bg-white/5 hover:text-white"
+              }`}
+              title="Leaderboard"
+            >
+              <Award className="h-5 w-5" />
             </button>
             <span className="my-1 h-px w-7 bg-white/10" />
             <button
@@ -700,6 +834,169 @@ function IrcWorkspace() {
           </section>
         )}
 
+        {railPanel === "leaderboard" && (
+          <section
+            role="dialog"
+            aria-label="Leaderboard"
+            className="fixed left-16 top-4 flex max-h-[calc(100dvh-2rem)] w-80 max-w-[calc(100vw-5rem)] flex-col overflow-hidden rounded-xl border border-white/10 bg-[#0c121a] shadow-2xl shadow-black/50"
+          >
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Award className="h-4 w-4 text-amber-200" />
+                <h2 className="text-sm font-semibold text-white">Leaderboard</h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Sulje leaderboard"
+                onClick={() => setRailPanel(null)}
+                className="rounded-md p-1 text-slate-400 hover:bg-white/5"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {leaderboardProfile ? (
+              <div className="overflow-y-auto p-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeaderboardProfile(null);
+                    setLeaderboardError("");
+                  }}
+                  className="mb-4 text-xs text-teal-200 hover:text-teal-100"
+                >
+                  ← Takaisin leaderboardiin
+                </button>
+                <h3 className="truncate text-base font-semibold text-white">
+                  {leaderboardProfile.username}
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  {leaderboardProfile.rep_count} +rep
+                </p>
+                {(leaderboardProfile.faceitLevel != null ||
+                  leaderboardProfile.faceitElo != null ||
+                  leaderboardProfile.premierRating != null) && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {leaderboardProfile.faceitLevel != null && (
+                      <span className="rounded-full border border-teal-300/20 bg-teal-300/[0.07] px-2 py-1 text-[10px] text-teal-100">
+                        FACEIT {leaderboardProfile.faceitLevel}
+                      </span>
+                    )}
+                    {leaderboardProfile.faceitElo != null && (
+                      <span className="rounded-full border border-sky-300/20 bg-sky-300/[0.07] px-2 py-1 text-[10px] text-sky-100">
+                        {leaderboardProfile.faceitElo} Elo
+                      </span>
+                    )}
+                    {leaderboardProfile.premierRating != null && (
+                      <span className="rounded-full border border-amber-300/20 bg-amber-300/[0.07] px-2 py-1 text-[10px] text-amber-100">
+                        Premier {leaderboardProfile.premierRating}
+                      </span>
+                    )}
+                  </div>
+                )}
+                {leaderboardProfile.rank_source === "faceit_api" &&
+                  leaderboardProfile.faceit_synced_at && (
+                    <p className="mt-2 inline-flex items-center gap-1 text-[10px] text-emerald-200">
+                      <ShieldCheck className="h-3 w-3" />
+                      Varmennettu FACEIT-profiili
+                    </p>
+                  )}
+                {leaderboardError && (
+                  <p role="alert" className="mt-3 text-xs text-rose-200">
+                    {leaderboardError}
+                  </p>
+                )}
+                {accountStatus === "authenticated" && accountUser ? (
+                  leaderboardProfile.id === accountUser.id ||
+                  leaderboardProfile.username.toLowerCase() ===
+                    accountUser.username.toLowerCase() ? (
+                    <p className="mt-4 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-2 text-xs text-slate-400">
+                      Et voi antaa +repiä itsellesi.
+                    </p>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleRep(leaderboardProfile)}
+                      disabled={leaderboardBusyId === leaderboardProfile.id}
+                      className={`mt-4 w-full rounded-lg px-3 py-2.5 text-xs font-semibold disabled:opacity-50 ${
+                        leaderboardProfile.viewer_has_repped
+                          ? "border border-white/10 bg-white/[0.04] text-slate-200 hover:bg-white/[0.08]"
+                          : "bg-teal-300 text-slate-950 hover:bg-teal-200"
+                      }`}
+                    >
+                      {leaderboardBusyId === leaderboardProfile.id
+                        ? "Päivitetään..."
+                        : leaderboardProfile.viewer_has_repped
+                          ? "Poista rep"
+                          : "+1 rep"}
+                    </button>
+                  )
+                ) : (
+                  <div className="mt-4">
+                    <p className="mb-2 text-xs text-slate-400">
+                      Vain kirjautunut käyttäjä voi antaa +repin.
+                    </p>
+                    <a
+                      href="/kirjaudu"
+                      className="block rounded-lg bg-teal-300 px-3 py-2.5 text-center text-xs font-semibold text-slate-950 hover:bg-teal-200"
+                    >
+                      Kirjaudu antaaksesi +repin
+                    </a>
+                  </div>
+                )}
+              </div>
+            ) : leaderboardLoading ? (
+              <p className="px-4 py-5 text-xs text-slate-400">
+                Ladataan leaderboardia...
+              </p>
+            ) : leaderboardError ? (
+              <p role="alert" className="px-4 py-5 text-xs text-rose-200">
+                {leaderboardError}
+              </p>
+            ) : leaderboard.length ? (
+              <ol className="overflow-y-auto p-2">
+                {leaderboard.map((player, index) => (
+                  <li key={player.id}>
+                    <button
+                      type="button"
+                      aria-label={`Avaa profiili: ${player.username}`}
+                      onClick={() => {
+                        setLeaderboardError("");
+                        setLeaderboardProfile(player);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left hover:bg-white/[0.06]"
+                    >
+                      <span className="w-7 shrink-0 font-mono text-xs text-slate-500">
+                        #{index + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-xs font-medium text-slate-100">
+                          {player.username}
+                        </span>
+                        <span className="mt-1 block truncate text-[10px] text-slate-500">
+                          {player.faceitLevel != null
+                            ? `FACEIT ${player.faceitLevel}`
+                            : player.premierRating != null
+                              ? `Premier ${player.premierRating}`
+                              : "Ei CS2-rankkia"}
+                          {player.faceitElo != null ? ` · ${player.faceitElo} Elo` : ""}
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-full border border-teal-300/20 bg-teal-300/[0.07] px-2 py-1 text-[10px] font-semibold text-teal-100">
+                        {player.rep_count} +rep
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="px-4 py-5 text-xs leading-5 text-slate-400">
+                +rep-merkintöjä ei ole vielä. Ensimmäiset pelaajat näkyvät täällä,
+                kun tileille kertyy suosituksia.
+              </p>
+            )}
+          </section>
+        )}
+
         {railPanel === "profile" && (
           <section
             role="dialog"
@@ -736,6 +1033,26 @@ function IrcWorkspace() {
             )}
             {accountStatus === "authenticated" && accountUser ? (
               <>
+                <div className="mt-4 flex items-center justify-between rounded-lg border border-teal-300/15 bg-teal-300/[0.04] px-3 py-2.5">
+                  <div>
+                    <p className="text-[10px] uppercase tracking-wide text-slate-500">
+                      Maine
+                    </p>
+                    <p className="mt-1 text-sm font-semibold text-teal-100">
+                      {accountUser.rep_count || 0} +rep
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeaderboardProfile(null);
+                      toggleRailPanel("leaderboard");
+                    }}
+                    className="rounded-md border border-white/10 px-2.5 py-1.5 text-[10px] text-slate-300 hover:bg-white/[0.05]"
+                  >
+                    Leaderboard
+                  </button>
+                </div>
                 {(accountUser.faceitLevel != null ||
                   accountUser.faceitElo != null ||
                   accountUser.premierRating != null) && (

@@ -244,6 +244,108 @@ describe('App live interactions', () => {
     expect(screen.getByRole('button', { name: 'Mykistä ilmoitusäänet' })).toBeInTheDocument();
   });
 
+  it('shows leaderboard profiles and lets authenticated users add and remove rep', async () => {
+    const players = [
+      {
+        id: 'user-jere',
+        username: 'jere',
+        rep_count: 4,
+        viewer_has_repped: false,
+        faceitLevel: 10,
+        faceitElo: 2400,
+      },
+      {
+        id: 'user-samu',
+        username: 'samu',
+        rep_count: 2,
+        viewer_has_repped: false,
+      },
+    ];
+    let hasRepped = false;
+    const fetchMock = vi.fn().mockImplementation(
+      (url: string, options?: RequestInit) =>
+        Promise.resolve({
+          ok: true,
+          status: 200,
+          json: async () => {
+            if (url.endsWith('/api/auth/me')) {
+              return {
+                authenticated: true,
+                user: { id: 'user-samu', username: 'samu', rep_count: 2 },
+              };
+            }
+            if (url.includes('/api/leaderboard')) return { players };
+            hasRepped = options?.method === 'POST';
+            return {
+              ok: true,
+              rep_count: hasRepped ? 5 : 4,
+              viewer_has_repped: hasRepped,
+            };
+          },
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Leaderboard' }));
+    expect(await screen.findByRole('dialog', { name: 'Leaderboard' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Avaa profiili: jere' }));
+    expect(screen.getByText('FACEIT 10')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '+1 rep' }));
+    expect(await screen.findByRole('button', { name: 'Poista rep' })).toBeInTheDocument();
+    expect(screen.getByText('5 +rep')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Poista rep' }));
+    expect(await screen.findByRole('button', { name: '+1 rep' })).toBeInTheDocument();
+    expect(screen.getByText('4 +rep')).toBeInTheDocument();
+
+    const repCalls = fetchMock.mock.calls.filter(([url]) =>
+      String(url).includes('/api/users/user-jere/rep'),
+    );
+    expect(repCalls).toHaveLength(2);
+    expect(repCalls[0]?.[1]).toMatchObject({
+      method: 'POST',
+      credentials: 'include',
+      body: '{}',
+    });
+    expect(repCalls[1]?.[1]).toMatchObject({
+      method: 'DELETE',
+      credentials: 'include',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /Takaisin leaderboardiin/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Avaa profiili: samu' }));
+    expect(screen.getByText('Et voi antaa +repiä itsellesi.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+1 rep' })).not.toBeInTheDocument();
+  });
+
+  it('asks guest users to sign in before giving rep', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) =>
+      Promise.resolve({
+        ok: true,
+        json: async () =>
+          url.endsWith('/api/auth/me')
+            ? { authenticated: false, user: null }
+            : {
+                players: [
+                  {
+                    id: 'user-jere',
+                    username: 'jere',
+                    rep_count: 0,
+                    viewer_has_repped: false,
+                  },
+                ],
+              },
+      }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Leaderboard' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Avaa profiili: jere' }));
+    expect(
+      screen.getByRole('link', { name: 'Kirjaudu antaaksesi +repin' }),
+    ).toHaveAttribute('href', '/kirjaudu');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/users/'))).toBe(false);
+  });
+
   it('shows incoming lobby notifications and marks them read when opened', () => {
     render(<App />);
     const socket = SocketMock.instances[0]!;

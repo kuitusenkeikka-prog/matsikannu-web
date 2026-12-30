@@ -98,7 +98,72 @@ describe('Matsikannun tilinäkymä', () => {
     );
     render(<App />);
 
-    const steamLink = await screen.findByRole('link', { name: 'Continue with Steam' });
+    const steamLink = await screen.findByRole('link', { name: 'Kirjaudu Steamilla' });
     expect(steamLink.getAttribute('href')).toMatch(/\/api\/auth\/steam$/);
+  });
+
+  it('shows Steam linking status and an attach action for an authenticated account', async () => {
+    fetchMock.mockImplementationOnce(() =>
+      jsonResponse({
+        authenticated: true,
+        steamEnabled: true,
+        user: {
+          id: 'user-1',
+          username: 'samu',
+          steamId: null,
+          steamPersona: null,
+        },
+      }),
+    );
+    render(<App />);
+
+    expect(await screen.findByRole('heading', { name: 'samu' })).toBeInTheDocument();
+    expect(screen.getByText('Ei liitetty')).toBeInTheDocument();
+    const linkSteam = screen.getByRole('link', { name: 'Liitä Steam-tili' });
+    expect(linkSteam).toHaveAttribute('href', expect.stringMatching(/\/api\/auth\/steam$/));
+  });
+
+  it('shows the linked Steam persona and ID in the account view', async () => {
+    fetchMock.mockImplementationOnce(() =>
+      jsonResponse({
+        authenticated: true,
+        steamEnabled: true,
+        user: {
+          id: 'user-1',
+          username: 'samu',
+          steamId: '76561198000000001',
+          steamPersona: 'Steam Samu',
+        },
+      }),
+    );
+    render(<App />);
+
+    expect(await screen.findByText('Steam Samu')).toBeInTheDocument();
+    expect(screen.getByText('Liitetty')).toBeInTheDocument();
+    expect(screen.getByText('SteamID64 · 76561198000000001')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Päivitä Steam-profiili' })).toBeInTheDocument();
+  });
+
+  it('announces a Steam-created account after returning from OpenID', async () => {
+    window.history.replaceState({}, '', '/kirjaudu?steam=created');
+    fetchMock.mockImplementationOnce(() =>
+      jsonResponse({
+        authenticated: true,
+        steamEnabled: true,
+        user: {
+          id: 'user-1',
+          username: 'steam_00000001',
+          steamId: '76561198000000001',
+          steamPersona: 'Steam Samu',
+        },
+      }),
+    );
+    render(<App />);
+
+    expect(
+      await screen.findByRole('status'),
+    ).toHaveTextContent('Steamilla luotiin uusi Matsikannu-tili');
+    expect(await screen.findByRole('heading', { name: 'steam_00000001' }))
+      .toBeInTheDocument();
   });
 });

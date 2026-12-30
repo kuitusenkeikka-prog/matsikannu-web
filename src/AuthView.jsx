@@ -11,12 +11,13 @@ import {
 import { AUTH_API_BASE_URL } from "./lib/auth-api";
 
 const steamErrors = {
-  login_required: "Kirjaudu ensin Matsikannu-tilille ennen Steam-linkitystä.",
-  session_expired: "Istunto vanheni. Kirjaudu uudelleen ja yritä Steam-linkitystä.",
+  login_required: "Kirjaudu Matsikannu-tilille ja yritä Steam-linkitystä uudelleen.",
+  session_expired: "Steam-istunto vanheni. Aloita kirjautuminen uudelleen.",
   invalid_response: "Steam ei vahvistanut linkityspyyntöä.",
   verification_failed: "Steam-vahvistus ei onnistunut. Yritä myöhemmin uudelleen.",
   already_linked: "Tämä Steam-tili on jo liitetty toiseen Matsikannu-tiliin.",
   disabled: "Steam-linkitys ei ole tällä hetkellä käytössä.",
+  account_creation_failed: "Steam-tilin luonti ei onnistunut. Yritä myöhemmin uudelleen.",
 };
 
 async function readResponse(response) {
@@ -36,10 +37,15 @@ function clearSteamResultFromUrl() {
 
 export default function AuthView() {
   const searchParams = new URLSearchParams(window.location.search);
+  const steamResult = searchParams.get("steam");
   const steamCallbackNotice =
-    searchParams.get("steam") === "linked"
+    steamResult === "linked"
       ? "Steam-tili liitettiin Matsikannu-tiliisi."
-      : "";
+      : steamResult === "created"
+        ? "Steamilla luotiin uusi Matsikannu-tili ja kirjauduit sisään."
+        : steamResult === "logged_in"
+          ? "Kirjauduit Matsikannu-tilillesi Steamilla."
+          : "";
   const steamErrorCode = searchParams.get("steam_error");
   const steamCallbackError = steamErrorCode
     ? steamErrors[steamErrorCode] || "Steam-linkityksessä tapahtui virhe."
@@ -229,10 +235,29 @@ export default function AuthView() {
               </h2>
               {user.email && <p className="mt-1 text-sm text-slate-400">{user.email}</p>}
               <div className="mt-5 rounded-xl border border-white/10 bg-white/[0.025] p-4 text-sm">
-                <p className="text-xs text-slate-500">Steam</p>
-                <p className="mt-1 text-slate-200">
-                  {user.steamPersona || (user.steamId ? `Liitetty (${user.steamId})` : "Ei liitetty")}
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-slate-500">Steam-profiili</p>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                      user.steamId
+                        ? "border border-emerald-300/20 bg-emerald-300/[0.07] text-emerald-200"
+                        : "border border-white/10 text-slate-400"
+                    }`}
+                  >
+                    {user.steamId ? "Liitetty" : "Ei liitetty"}
+                  </span>
+                </div>
+                <p className="mt-2 break-words text-slate-200">
+                  {user.steamPersona ||
+                    (user.steamId
+                      ? "Steam-tili liitetty"
+                      : "Yhdistä Steam-tili halutessasi.")}
                 </p>
+                {user.steamId && (
+                  <p className="mt-1 break-all text-[10px] text-slate-500">
+                    SteamID64 · {user.steamId}
+                  </p>
+                )}
               </div>
               <button
                 type="button"
@@ -361,10 +386,10 @@ export default function AuthView() {
                     className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-teal-300/35 hover:bg-white/[0.04]"
                   >
                     <Gamepad2 className="h-4 w-4 text-teal-200" />
-                    Continue with Steam
+                    Kirjaudu Steamilla
                   </a>
                   <p className="mt-2 text-center text-[11px] leading-5 text-slate-500">
-                    Steam on valinnainen ja liitetään olemassa olevaan Matsikannu-tiliin.
+                    Steamilla voi kirjautua olemassa olevalle tilille tai luoda uuden.
                   </p>
                 </div>
               )}
@@ -378,7 +403,7 @@ export default function AuthView() {
                 className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 px-4 py-2.5 text-sm font-medium text-slate-200 transition hover:border-teal-300/35 hover:bg-white/[0.04]"
               >
                 <Gamepad2 className="h-4 w-4 text-teal-200" />
-                {user.steamId ? "Päivitä Steam-profiili" : "Continue with Steam"}
+                {user.steamId ? "Päivitä Steam-profiili" : "Liitä Steam-tili"}
               </a>
               <p className="mt-2 text-center text-[11px] leading-5 text-slate-500">
                 Steam ei korvaa Matsikannu-tiliäsi eikä rajoita pelivalintoja.
