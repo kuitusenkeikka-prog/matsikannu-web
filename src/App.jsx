@@ -29,6 +29,54 @@ import { AUTH_API_BASE_URL } from "./lib/auth-api";
 
 const CHANNELS = ["#matsi", "#cs2", "#lol", "#retro"];
 const EMPTY_NOTIFICATIONS = Object.freeze([]);
+const DM_SOUND_STORAGE_KEY = "matsikannu-dm-sound-v1";
+const DEMO_DMS_STORAGE_KEY = "matsikannu-demo-dms-v1";
+const TODAY_LABEL = new Date().toLocaleDateString("fi-FI", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+});
+const IRC_COMMANDS = [
+  { command: "/nick", description: "Vaihda nimimerkkiä", example: "/nick nimimerkki" },
+  { command: "/join", description: "Liity kanavalle", example: "/join #kanava" },
+  { command: "/msg", description: "Avaa yksityisviesti", example: "/msg nimimerkki viesti" },
+  { command: "/topic", description: "Vaihda kanavan aihetta", example: "/topic uusi aihe" },
+];
+
+function readBooleanPreference(key, fallback) {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value === null ? fallback : value === "true";
+  } catch {
+    return fallback;
+  }
+}
+
+function readDemoDms() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(DEMO_DMS_STORAGE_KEY) || "{}");
+    if (!saved || typeof saved !== "object" || Array.isArray(saved)) return {};
+    return Object.fromEntries(
+      Object.entries(saved).filter(
+        ([peer, messages]) => typeof peer === "string" && Array.isArray(messages),
+      ).map(([peer, messages]) => [
+        peer,
+        messages
+          .filter(
+            (message) =>
+              message &&
+              typeof message === "object" &&
+              typeof message.text === "string" &&
+              typeof message.from === "string" &&
+              typeof message.to === "string",
+          )
+          .slice(-500),
+      ]),
+    );
+  } catch {
+    return {};
+  }
+}
 
 function formatTime(ts) {
   if (!ts) return "";
@@ -114,8 +162,12 @@ function IrcWorkspace() {
   const ws = useChannel("#matsi");
 
   const [demoMode, setDemoMode] = useState(false);
+  const [demoActiveDm, setDemoActiveDm] = useState(null);
+  const [demoDms, setDemoDms] = useState(readDemoDms);
   const [poolOpen, setPoolOpen] = useState(true);
   const [input, setInput] = useState("");
+  const [commandIndex, setCommandIndex] = useState(0);
+  const [commandAssistDismissed, setCommandAssistDismissed] = useState(false);
   const [editingTopic, setEditingTopic] = useState(false);
   const [topicDraft, setTopicDraft] = useState("");
   const [nickModalOpen, setNickModalOpen] = useState(false);
@@ -126,6 +178,10 @@ function IrcWorkspace() {
   const [showAllUsers, setShowAllUsers] = useState(false);
   const [railPanel, setRailPanel] = useState(null);
   const [soundEnabled, setSoundEnabled] = useState(true);
+  const [dmSoundEnabled, setDmSoundEnabled] = useState(() =>
+    readBooleanPreference(DM_SOUND_STORAGE_KEY, true),
+  );
+  const [newMessageCount, setNewMessageCount] = useState(0);
   const [accountUser, setAccountUser] = useState(null);
   const [accountStatus, setAccountStatus] = useState("checking");
   const [profileError, setProfileError] = useState("");
@@ -148,16 +204,23 @@ function IrcWorkspace() {
   const [wsAddressError, setWsAddressError] = useState("");
 
   const feedEndRef = useRef(null);
+  const chatScrollRef = useRef(null);
+  const isAtBottomRef = useRef(true);
+  const previousThreadRef = useRef(null);
+  const previousMessageCountRef = useRef(0);
+  const processedDmIdsRef = useRef(new Set());
   const dmPickerInputRef = useRef(null);
+  const dmPickerDialogRef = useRef(null);
+  const dmPickerOpenerRef = useRef(null);
   const railRootRef = useRef(null);
   const lastSoundedNotificationRef = useRef(null);
 
   const currentNick = demoMode ? "sam" : ws.nick || "vieras";
   const currentRoom = demoMode ? "#matsi" : ws.room;
   const canEditWsAddress = demoMode || import.meta.env.DEV;
-  const activeDm = demoMode ? null : ws.activeDm;
+  const activeDm = demoMode ? demoActiveDm : ws.activeDm;
   const matches = demoMode ? [] : ws.matches;
-  const dms = demoMode ? {} : ws.dms;
+  const dms = demoMode ? demoDms : ws.dms;
   const unreadDms = demoMode ? {} : ws.unreadDms;
   const unreadMentions = demoMode ? 0 : ws.unreadMentions;
   const unreadDmCount = Object.values(unreadDms).reduce(
@@ -210,6 +273,15 @@ function IrcWorkspace() {
   const currentTopic = activeDm
     ? "Yksityinen keskustelu"
     : ws.topic || "Ei aihetta asetettu.";
+  const commandToken = input.trimStart();
+  const commandSuggestions =
+    !demoMode &&
+    !commandAssistDismissed &&
+    /^\/[a-z]*$/i.test(commandToken)
+      ? IRC_COMMANDS.filter((item) =>
+          item.command.startsWith(commandToken.toLowerCase()),
+        )
+      : [];
 
   useEffect(() => {
     let active = true;
@@ -255,10 +327,48 @@ function IrcWorkspace() {
     const latest = notifications[notifications.length - 1];
     if (!latest || latest.id === lastSoundedNotificationRef.current) return;
     lastSoundedNotificationRef.current = latest.id;
-    if (soundEnabled && ["mention", "join"].includes(latest.kind)) {
+    if (soundEnabled && latest.kind === "mention") {
       playNotificationTone(latest.kind);
     }
   }, [notifications, soundEnabled]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DM_SOUND_STORAGE_KEY, String(dmSoundEnabled));
+    } catch {
+      // The sound preference remains available for this session if storage is blocked.
+    }
+  }, [dmSoundEnabled]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(DEMO_DMS_STORAGE_KEY, JSON.stringify(demoDms));
+    } catch {
+      // The local demo remains usable when browser storage is unavailable.
+    }
+  }, [demoDms]);
+
+  useEffect(() => {
+    let hasIncomingDm = false;
+    for (const thread of Object.values(dms)) {
+      for (const message of thread) {
+        const messageId =
+          message.id ||
+          `${message.from || ""}:${message.to || ""}:${message.ts || ""}:${message.text || ""}`;
+        if (processedDmIdsRef.current.has(messageId)) continue;
+        processedDmIdsRef.current.add(messageId);
+        if (message.from?.toLowerCase() !== currentNick.toLowerCase()) {
+          hasIncomingDm = true;
+        }
+      }
+    }
+    while (processedDmIdsRef.current.size > 500) {
+      processedDmIdsRef.current.delete(processedDmIdsRef.current.values().next().value);
+    }
+    if (hasIncomingDm && dmSoundEnabled && !demoMode) {
+      playNotificationTone("dm");
+    }
+  }, [dms, currentNick, dmSoundEnabled, demoMode]);
 
   useEffect(() => {
     if (!railPanel) return undefined;
@@ -283,12 +393,35 @@ function IrcWorkspace() {
   }, [repToast]);
 
   useEffect(() => {
-    if (!dmPickerOpen) return undefined;
+    if (!dmPickerOpen) {
+      dmPickerOpenerRef.current?.focus();
+      return undefined;
+    }
     dmPickerInputRef.current?.focus();
     const handleKeyDown = (event) => {
       if (event.key === "Escape") {
         setDmPickerOpen(false);
         setDmPickerError("");
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const focusable = dmPickerDialogRef.current?.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable?.length) {
+        event.preventDefault();
+        dmPickerDialogRef.current?.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
       }
     };
     document.addEventListener("keydown", handleKeyDown);
@@ -337,7 +470,23 @@ function IrcWorkspace() {
   }, [railPanel]);
 
   useEffect(() => {
-    feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    const thread = activeDm
+      ? `dm:${activeDm.toLowerCase()}`
+      : `room:${currentRoom.toLowerCase()}`;
+    const changedThread = previousThreadRef.current !== thread;
+    const addedMessages = activeMessages.length - previousMessageCountRef.current;
+    if (changedThread) {
+      isAtBottomRef.current = true;
+      setNewMessageCount(0);
+    } else if (addedMessages > 0 && !isAtBottomRef.current) {
+      setNewMessageCount((count) => count + addedMessages);
+    }
+    if (changedThread || isAtBottomRef.current) {
+      feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+      setNewMessageCount(0);
+    }
+    previousThreadRef.current = thread;
+    previousMessageCountRef.current = activeMessages.length;
   }, [activeMessages.length, activeDm, currentRoom]);
 
   const handleSelectChannel = (ch) => {
@@ -345,11 +494,17 @@ function IrcWorkspace() {
   };
 
   const handleOpenDm = (peer) => {
-    if (!peer || demoMode) return;
-    ws.openDm(peer);
+    if (!peer) return;
+    if (demoMode) {
+      setDemoActiveDm(peer);
+      setDemoDms((previous) => ({ ...previous, [peer]: previous[peer] || [] }));
+    } else {
+      ws.openDm(peer);
+    }
   };
 
-  const openDmPicker = () => {
+  const openDmPicker = (event) => {
+    dmPickerOpenerRef.current = event?.currentTarget ?? document.activeElement;
     setRailPanel(null);
     setDmPickerQuery("");
     setDmPickerError("");
@@ -397,6 +552,7 @@ function IrcWorkspace() {
       setDemoMode(false);
     } else {
       ws.disconnect();
+      setDemoActiveDm(null);
       setDemoMode(true);
     }
   };
@@ -645,13 +801,38 @@ function IrcWorkspace() {
 
   const handleCloseDm = (peer, e) => {
     e?.stopPropagation();
-    if (!demoMode && ws.activeDm === peer) ws.setActiveDm(null);
+    if (demoMode && demoActiveDm === peer) setDemoActiveDm(null);
+    else if (!demoMode && ws.activeDm === peer) ws.setActiveDm(null);
   };
 
   const handleSend = (e) => {
     e.preventDefault();
     const text = input.trim();
-    if (!text || demoMode) return;
+    if (!text) return;
+    if (commandSuggestions.length) {
+      selectCommandSuggestion(commandSuggestions[commandIndex] || commandSuggestions[0]);
+      return;
+    }
+    if (demoMode) {
+      if (activeDm) {
+        setDemoDms((previous) => ({
+          ...previous,
+          [activeDm]: [
+            ...(previous[activeDm] || []),
+            {
+              id: crypto.randomUUID(),
+              type: "dm",
+              from: currentNick,
+              to: activeDm,
+              text,
+              ts: Date.now(),
+            },
+          ],
+        }));
+        setInput("");
+      }
+      return;
+    }
 
     if (text.toLowerCase().startsWith("/nick ")) {
       ws.setNickName(text.slice(6).trim());
@@ -683,6 +864,35 @@ function IrcWorkspace() {
     if (activeDm) ws.sendDm(activeDm, text);
     else ws.sendChat(text);
     setInput("");
+  };
+
+  const selectCommandSuggestion = (suggestion) => {
+    setInput(`${suggestion.command} `);
+    setCommandIndex(0);
+    setCommandAssistDismissed(true);
+  };
+
+  const handleComposerKeyDown = (event) => {
+    if (event.key === "Escape" && commandSuggestions.length) {
+      event.preventDefault();
+      setCommandAssistDismissed(true);
+      return;
+    }
+    if (!commandSuggestions.length) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setCommandIndex((index) => (index + 1) % commandSuggestions.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setCommandIndex(
+        (index) => (index - 1 + commandSuggestions.length) % commandSuggestions.length,
+      );
+    } else if (event.key === "Tab" || event.key === "Enter") {
+      const suggestion = commandSuggestions[commandIndex];
+      if (!suggestion) return;
+      event.preventDefault();
+      selectCommandSuggestion(suggestion);
+    }
   };
 
   const saveTopic = (e) => {
@@ -832,9 +1042,9 @@ function IrcWorkspace() {
             <button
               type="button"
               onClick={() => setSoundEnabled((enabled) => !enabled)}
-              aria-label={soundEnabled ? "Mykistä ilmoitusäänet" : "Ota ilmoitusäänet käyttöön"}
+              aria-label={soundEnabled ? "Mykistä mainintaäänet" : "Ota mainintaäänet käyttöön"}
               aria-pressed={soundEnabled}
-              title={soundEnabled ? "Ilmoitusäänet päällä" : "Ilmoitusäänet pois"}
+              title={soundEnabled ? "Mainintaäänet päällä" : "Mainintaäänet pois"}
               className={`flex h-10 w-10 items-center justify-center rounded-xl ${
                 soundEnabled ? "text-slate-400 hover:bg-white/5" : "text-amber-200 hover:bg-white/5"
               }`}
@@ -1191,6 +1401,32 @@ function IrcWorkspace() {
                 className="rounded-md p-1 text-slate-400 hover:bg-white/5"
               >
                 <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 flex items-center justify-between rounded-lg border border-white/10 bg-white/[0.025] px-3 py-2.5">
+              <div>
+                <p className="text-xs font-medium text-slate-200">DM-äänimerkki</p>
+                <p className="mt-0.5 text-[10px] text-slate-500">
+                  Vain saapuvista yksityisviesteistä
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-label="DM-äänimerkki"
+                aria-checked={dmSoundEnabled}
+                onClick={() => setDmSoundEnabled((enabled) => !enabled)}
+                className={`rounded-lg p-2 ${
+                  dmSoundEnabled
+                    ? "text-teal-200 hover:bg-teal-300/10"
+                    : "text-slate-500 hover:bg-white/5"
+                }`}
+              >
+                {dmSoundEnabled ? (
+                  <Volume2 className="h-4 w-4" />
+                ) : (
+                  <VolumeX className="h-4 w-4" />
+                )}
               </button>
             </div>
             {profileError && (
@@ -1610,7 +1846,23 @@ function IrcWorkspace() {
               <div className="flex items-center gap-2 text-xs text-slate-400">
                 <Users className="h-3.5 w-3.5" />
                 <span>2</span>
-                <Volume2 className="h-3.5 w-3.5" />
+                <button
+                  type="button"
+                  aria-label={
+                    dmSoundEnabled
+                      ? "Mykistä DM-äänimerkki"
+                      : "Ota DM-äänimerkki käyttöön"
+                  }
+                  aria-pressed={dmSoundEnabled}
+                  onClick={() => setDmSoundEnabled((enabled) => !enabled)}
+                  className="rounded-md p-1.5 text-slate-400 hover:bg-white/[0.06] hover:text-teal-200"
+                >
+                  {dmSoundEnabled ? (
+                    <Volume2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5" />
+                  )}
+                </button>
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-1.5 text-xs">
@@ -1704,9 +1956,55 @@ function IrcWorkspace() {
           )}
         </div>
 
-        <main className="flex-1 overflow-y-auto px-5 py-4">
+        <main
+          ref={chatScrollRef}
+          onScroll={(event) => {
+            const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+            isAtBottomRef.current = scrollHeight - scrollTop - clientHeight <= 48;
+            if (isAtBottomRef.current) setNewMessageCount(0);
+          }}
+          className="relative flex-1 overflow-y-auto px-5 py-4"
+        >
+          {activeDm && (
+            <div className="mb-5 space-y-4">
+              <div className="flex flex-wrap justify-center gap-2">
+                <span className="rounded-full border border-sky-300/20 bg-sky-300/[0.06] px-2.5 py-1 text-[10px] font-medium text-sky-200">
+                  Yksityisviestit
+                </span>
+                <span className="rounded-full border border-teal-300/20 bg-teal-300/[0.05] px-2.5 py-1 text-[10px] font-medium text-teal-100">
+                  {matches.length} avointa matsia
+                </span>
+              </div>
+              <div className="flex items-center gap-3 text-[9px] font-semibold tracking-[0.14em] text-slate-500">
+                <span className="h-px flex-1 bg-white/10" />
+                <span>TÄNÄÄN, {TODAY_LABEL}</span>
+                <span className="h-px flex-1 bg-white/10" />
+              </div>
+            </div>
+          )}
           <div className="space-y-1.5">
-            {visibleMessages.map((m, index) => {
+            {activeDm && visibleMessages.length === 0 ? (
+              <section className="mx-auto mt-8 max-w-md rounded-2xl border border-white/10 bg-white/[0.025] px-5 py-7 text-center">
+                <span className="mx-auto grid h-12 w-12 place-items-center rounded-2xl border border-sky-300/20 bg-sky-300/[0.08] text-sky-200">
+                  <MessageCircle className="h-5 w-5" />
+                </span>
+                <p className="mt-5 text-[10px] font-semibold tracking-[0.16em] text-sky-200">
+                  VAIN TEIDÄN KAHDEN KESKEN
+                </p>
+                <h3 className="mt-2 text-lg font-semibold text-white">
+                  Moikka, {activeDm}.
+                </h3>
+                <p className="mt-2 text-sm text-slate-300">
+                  Tästä alkaa yksityinen keskustelunne.
+                </p>
+                <p className="mt-3 text-xs leading-5 text-slate-400">
+                  {demoMode
+                    ? "Esittelytilan viestit tallentuvat vain tähän selaimeen."
+                    : "Viestit näkyvät vain teille kahdelle tämän keskustelun osallistujille."}
+                </p>
+              </section>
+            ) : (
+            visibleMessages.map((m, index) => {
               const messageKey = `${m.id || `${m.type}-${m.ts || "no-time"}`}-${index}`;
               if (m.type === "system") {
                 const systemKind = getSystemMessageKind(m.text || "");
@@ -1794,12 +2092,66 @@ function IrcWorkspace() {
                   </span>
                 </div>
               );
-            })}
+            }))}
             <div ref={feedEndRef} />
           </div>
+          {newMessageCount > 0 && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="sticky bottom-2 z-10 flex justify-center pointer-events-none"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  isAtBottomRef.current = true;
+                  feedEndRef.current?.scrollIntoView({ behavior: "smooth" });
+                  setNewMessageCount(0);
+                }}
+                className="pointer-events-auto rounded-full border border-teal-300/30 bg-[#0c121a]/95 px-4 py-2 text-xs font-semibold text-teal-100 shadow-lg shadow-black/30 hover:bg-teal-300/10"
+              >
+                Uusia viestejä ({newMessageCount})
+              </button>
+            </div>
+          )}
         </main>
 
         <footer className="border-t border-white/10 bg-[#0b1016] px-4 py-3">
+          {commandSuggestions.length > 0 && (
+            <ul
+              id="irc-command-suggestions"
+              role="listbox"
+              aria-label="IRC-komennot"
+              className="mb-2 max-h-36 overflow-y-auto rounded-xl border border-white/10 bg-[#0c121a] p-1 shadow-xl"
+            >
+              {commandSuggestions.map((suggestion, index) => (
+                <li key={suggestion.command}>
+                  <button
+                    type="button"
+                    role="option"
+                    id={`irc-command-option-${index}`}
+                    aria-selected={index === commandIndex}
+                    tabIndex={-1}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => selectCommandSuggestion(suggestion)}
+                    className={`flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2 text-left ${
+                      index === commandIndex ? "bg-teal-300/[0.08]" : "hover:bg-white/[0.04]"
+                    }`}
+                  >
+                    <span className="shrink-0 font-mono text-xs font-semibold text-teal-200">
+                      {suggestion.command}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate text-right text-[10px] text-slate-400">
+                      {suggestion.description}
+                    </span>
+                    <span className="hidden shrink-0 font-mono text-[9px] text-slate-500 sm:block">
+                      {suggestion.example}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <form
             onSubmit={handleSend}
             className="flex items-center gap-2 rounded-xl border border-white/15 bg-[#070b0f] px-3 py-2"
@@ -1810,7 +2162,23 @@ function IrcWorkspace() {
             <input
               type="text"
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                setCommandIndex(0);
+                setCommandAssistDismissed(false);
+              }}
+              onKeyDown={handleComposerKeyDown}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-controls={commandSuggestions.length ? "irc-command-suggestions" : undefined}
+              aria-activedescendant={
+                commandSuggestions.length ? `irc-command-option-${commandIndex}` : undefined
+              }
+              aria-expanded={commandSuggestions.length > 0}
+              aria-label={
+                activeDm ? `Viesti käyttäjälle ${activeDm}` : `Viesti kanavalle ${currentRoom}`
+              }
+              maxLength={2000}
               placeholder={
                 activeDm ? `Viesti käyttäjälle ${activeDm}...` : `Viesti kanavalle ${currentRoom}...`
               }
@@ -1826,7 +2194,11 @@ function IrcWorkspace() {
           </form>
 
           <div className="mt-1.5 flex items-center justify-between px-1 font-mono text-[11px] text-slate-500">
-            <span>/nick · /join · /msg · /topic · !add · !list · !join · !leave · !del · !who</span>
+            <span>
+              {demoMode
+                ? "Esittelytila — viestit ja matsit näkyvät vain tässä selaimessa."
+                : "/nick · /join · /msg · /topic · !add · !list · !join · !leave · !del · !who"}
+            </span>
             <span>{currentNick}</span>
           </div>
         </footer>
@@ -1868,9 +2240,11 @@ function IrcWorkspace() {
           }}
         >
           <section
+            ref={dmPickerDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="dm-picker-title"
+            tabIndex={-1}
             className="flex max-h-[min(88dvh,38rem)] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0c121a] shadow-2xl shadow-black/60"
           >
             <header className="flex items-start justify-between gap-3 border-b border-white/10 px-4 py-3.5">

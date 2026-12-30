@@ -42,6 +42,7 @@ let originalScrollIntoView: PropertyDescriptor | undefined;
 describe('App live interactions', () => {
   beforeEach(() => {
     SocketMock.instances = [];
+    window.localStorage.clear();
     vi.stubGlobal('WebSocket', SocketMock);
     vi.stubGlobal(
       'fetch',
@@ -336,7 +337,8 @@ describe('App live interactions', () => {
       'href',
       '/kirjaudu',
     );
-    expect(screen.getByRole('button', { name: 'Mykistä ilmoitusäänet' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mykistä mainintaäänet' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: 'DM-äänimerkki' })).toBeInTheDocument();
   });
 
   it('opens a themed DM picker, filters contacts, and opens a selected conversation without prompt', async () => {
@@ -398,6 +400,212 @@ describe('App live interactions', () => {
     expect(screen.getByRole('heading', { name: '#matsi' })).toBeInTheDocument();
     expect(promptSpy).not.toHaveBeenCalled();
     promptSpy.mockRestore();
+  });
+
+  it('filters and selects IRC command suggestions with the keyboard', () => {
+    render(<App />);
+    const input = screen.getByRole('combobox');
+    fireEvent.change(input, { target: { value: '/' } });
+    expect(screen.getByRole('listbox', { name: 'IRC-komennot' })).toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(4);
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    fireEvent.keyDown(input, { key: 'Tab' });
+    expect(input).toHaveValue('/join ');
+    expect(screen.queryByRole('listbox', { name: 'IRC-komennot' })).not.toBeInTheDocument();
+
+    fireEvent.change(input, { target: { value: '/m' } });
+    expect(screen.getByRole('option', { name: /\/msg.*Avaa yksityisviesti/ }))
+      .toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: /\/msg.*Avaa yksityisviesti/ }));
+    expect(input).toHaveValue('/msg ');
+
+    fireEvent.change(input, { target: { value: '/' } });
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByRole('listbox', { name: 'IRC-komennot' })).not.toBeInTheDocument();
+  });
+
+  it('shows an unread-message pill while scrolled up and resets it at the bottom', async () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    const chat = screen.getByRole('main');
+    Object.defineProperty(chat, 'scrollHeight', { configurable: true, value: 500 });
+    Object.defineProperty(chat, 'clientHeight', { configurable: true, value: 300 });
+    Object.defineProperty(chat, 'scrollTop', { configurable: true, writable: true, value: 0 });
+    fireEvent.scroll(chat);
+
+    act(() =>
+      socket.receive({
+        type: 'chat',
+        id: 'new-message-1',
+        room: '#matsi',
+        nick: 'jere',
+        text: 'Uusi viesti',
+        ts: Date.now(),
+      }),
+    );
+    const unreadPill = await screen.findByRole('button', { name: 'Uusia viestejä (1)' });
+    expect(unreadPill.closest('main')).toBe(chat);
+    act(() =>
+      socket.receive({
+        type: 'chat',
+        id: 'new-message-2',
+        room: '#matsi',
+        nick: 'allu',
+        text: 'Toinen viesti',
+        ts: Date.now(),
+      }),
+    );
+    expect(await screen.findByRole('button', { name: 'Uusia viestejä (2)' }))
+      .toBeInTheDocument();
+
+    Object.defineProperty(chat, 'scrollTop', { configurable: true, writable: true, value: 200 });
+    fireEvent.scroll(chat);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Uusia viestejä/ })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('persists the DM sound preference and only sounds incoming direct messages', async () => {
+    const oscillator = {
+      type: 'sine',
+      frequency: { value: 0 },
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+      onended: null,
+    };
+    const gain = {
+      gain: {
+        setValueAtTime: vi.fn(),
+        exponentialRampToValueAtTime: vi.fn(),
+      },
+      connect: vi.fn(),
+    };
+    const audioContext = {
+      currentTime: 0,
+      destination: {},
+      createOscillator: vi.fn(() => oscillator),
+      createGain: vi.fn(() => gain),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const audioConstructor = vi.fn(function AudioContextMock() {
+      return audioContext;
+    });
+    vi.stubGlobal('AudioContext', audioConstructor);
+    render(<App />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Profiili:/ }));
+    const soundSwitch = screen.getByRole('switch', { name: 'DM-äänimerkki' });
+    expect(soundSwitch).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(soundSwitch);
+    await waitFor(() => expect(window.localStorage.getItem('matsikannu-dm-sound-v1')).toBe('false'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sulje profiili' }));
+
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    act(() => socket.receive({
+      type: 'system',
+      room: '#matsi',
+      text: 'jere liittyi kanavalle.',
+      ts: Date.now(),
+    }));
+    expect(audioConstructor).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Profiili:/ }));
+    fireEvent.click(screen.getByRole('switch', { name: 'DM-äänimerkki' }));
+    await waitFor(() => expect(window.localStorage.getItem('matsikannu-dm-sound-v1')).toBe('true'));
+    fireEvent.click(screen.getByRole('button', { name: 'Sulje profiili' }));
+    act(() => socket.receive({
+      type: 'dm',
+      id: 'incoming-dm-1',
+      from: 'jere',
+      to: 'samu',
+      text: 'Hei!',
+      ts: Date.now(),
+    }));
+    await waitFor(() => expect(audioConstructor).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole('button', { name: /^Yksityisviestit/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Avaa keskustelu käyttäjän jere kanssa' }));
+    const headerToggle = screen.getByRole('button', { name: 'Mykistä DM-äänimerkki' });
+    fireEvent.click(headerToggle);
+    await waitFor(() =>
+      expect(window.localStorage.getItem('matsikannu-dm-sound-v1')).toBe('false'),
+    );
+  });
+
+  it('shows truthful live and local-demo copy in an empty DM thread', async () => {
+    render(<App />);
+    const socket = SocketMock.instances[0]!;
+    act(() => socket.open());
+    act(() => socket.receive({ type: 'nick_assigned', nick: 'samu' }));
+    act(() => socket.receive({
+      type: 'users',
+      room: '#matsi',
+      users: [{ nick: 'MatsiBot' }, { nick: 'samu' }, { nick: 'jere' }],
+    }));
+    act(() => socket.receive({
+      type: 'pool',
+      matches: [{ id: 'pool-1', game: 'CS2', title: 'Testi', players: 1, maxPlayers: 5 }],
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Aloita uusi DM' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Valitse DM-kontakti jere' }));
+
+    expect(await screen.findByRole('heading', { name: 'Moikka, jere.' })).toBeInTheDocument();
+    expect(screen.getByText('VAIN TEIDÄN KAHDEN KESKEN')).toBeInTheDocument();
+    expect(screen.getByText('Tästä alkaa yksityinen keskustelunne.')).toBeInTheDocument();
+    expect(screen.getByText('Viestit näkyvät vain teille kahdelle tämän keskustelun osallistujille.'))
+      .toBeInTheDocument();
+    expect(screen.getByText('1 avointa matsia')).toBeInTheDocument();
+    expect(screen.getByText(/TÄNÄÄN,/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Paikallinen esittely' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Aloita uusi DM' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Valitse DM-kontakti jere' }));
+    expect(await screen.findByText('Esittelytilan viestit tallentuvat vain tähän selaimeen.'))
+      .toBeInTheDocument();
+    expect(screen.getByText('Esittelytila — viestit ja matsit näkyvät vain tässä selaimessa.'))
+      .toBeInTheDocument();
+    const composer = screen.getByRole('combobox', { name: 'Viesti käyttäjälle jere' });
+    fireEvent.change(composer, { target: { value: 'Esittelyviesti' } });
+    fireEvent.submit(composer.closest('form')!);
+    expect(await screen.findByText('Esittelyviesti')).toBeInTheDocument();
+    await waitFor(() => {
+      const savedDms = JSON.parse(window.localStorage.getItem('matsikannu-demo-dms-v1') || '{}');
+      expect(savedDms.jere).toHaveLength(1);
+    });
+  });
+
+  it('reconnects to the configured live WebSocket after leaving local demo mode', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Paikallinen esittely' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Poistu esittelystä' }));
+    const reconnectedSocket = SocketMock.instances[SocketMock.instances.length - 1]!;
+    expect(new URL(reconnectedSocket.url).protocol).toBe('wss:');
+    expect(reconnectedSocket.url).not.toContain('localhost');
+  });
+
+  it('traps keyboard focus in the DM picker and restores it when closed', async () => {
+    render(<App />);
+    const opener = screen.getByRole('button', { name: 'Aloita uusi DM' });
+    fireEvent.click(opener);
+    const dialog = screen.getByRole('dialog', { name: 'Aloita uusi DM' });
+    const input = screen.getByRole('textbox', { name: 'DM-käyttäjän nimimerkki' });
+    expect(input).toHaveFocus();
+
+    const focusable = dialog.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    );
+    const first = focusable[0] as HTMLElement;
+    const last = focusable[focusable.length - 1] as HTMLElement;
+    last.focus();
+    fireEvent.keyDown(last, { key: 'Tab' });
+    expect(first).toHaveFocus();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sulje DM-valinta' }));
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it('shows leaderboard profiles and lets authenticated users add and remove rep', async () => {

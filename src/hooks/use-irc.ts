@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { demoUsers, initialData, readPoolMatches, type Message, type IrcData, type PoolMatch } from '@/lib/irc-model';
+import { demoUsers, readPoolMatches, type Message, type IrcData, type PoolMatch } from '@/lib/irc-model';
 import { loadIrcData, saveIrcData } from '@/lib/irc-storage';
 export type IrcEvent = { type: 'nick_assigned' | 'users' | 'topic' | 'room_joined' | 'system' | 'chat' | 'dm' | 'pool'; nick?: string; from?: string; to?: string; room?: string; text?: string; topic?: string; users?: string[]; matches?: PoolMatch[] };
 export function useIrc(active: string, onRoom: (room: string) => void, wsUrl?: string) {
  const configuredUrl = wsUrl?.trim() || (import.meta.env['VITE_WS_URL'] as string | undefined)?.trim() || '';
- const [data, setData] = useState<IrcData>(() => ({ ...initialData(), ...(configuredUrl ? {matches:[]} : {}) }));
+ const [data, setData] = useState<IrcData>(() => ({ ...loadIrcData(), ...(configuredUrl ? {matches:[]} : {}) }));
  const [liveRequested, setLiveRequested] = useState(Boolean(configuredUrl));
- const [ready, setReady] = useState(false);
  const [status, setStatus] = useState<'demo' | 'connecting' | 'connected' | 'disconnected'>(configuredUrl ? 'connecting' : 'demo');
  const [users, setUsers] = useState<string[]>(configuredUrl ? [] : demoUsers);
  const [unread, setUnread] = useState<Record<string, number>>({ '#cs2': 3, '#lol': 2, jere: 1 });
@@ -15,9 +14,10 @@ export function useIrc(active: string, onRoom: (room: string) => void, wsUrl?: s
  const socketUrl = useRef('');
  const joinedRoom = useRef<string | null>(null);
  const autoConnected = useRef<string | null>(null);
- const latest = useRef({ active, data, onRoom }); latest.current = { active, data, onRoom };
- useEffect(() => { const stored=loadIrcData(); setData({...stored,...(configuredUrl ? {matches:[]} : {})}); setReady(true); return () => { const previous=socket.current; socket.current=null; joinedRoom.current=null; autoConnected.current=null; previous?.close(); }; }, []);
- useEffect(() => { if (ready && status === 'demo') saveIrcData(data); }, [data, ready, status]);
+ const latest = useRef({ active, data, onRoom });
+ useEffect(() => { latest.current = { active, data, onRoom }; }, [active, data, onRoom]);
+ useEffect(() => () => { const previous=socket.current; socket.current=null; joinedRoom.current=null; autoConnected.current=null; previous?.close(); }, []);
+ useEffect(() => { if (status === 'demo') saveIrcData(data); }, [data, status]);
  useEffect(() => { setUnread(u => ({ ...u, [active]: 0 })); }, [active]);
  useEffect(() => { const count = Object.values(unread).reduce((s,n) => s+n,0); document.title = `${count ? `(${count}) ` : ''}Matsikannu — ${active}`; }, [unread, active]);
  const addMessage = useCallback((room: string, nick: string, text: string, type: Message['type'] = 'chat', pending = false) => { const message: Message = { id: crypto.randomUUID(), room, nick, text, type, time: new Date().toLocaleTimeString('fi-FI', { hour:'2-digit', minute:'2-digit' }).replace('.', ':'), ...(pending ? { pending:true } : {}) }; setData(d => ({ ...d, messages:[...d.messages, message] })); }, []);
@@ -55,11 +55,11 @@ export function useIrc(active: string, onRoom: (room: string) => void, wsUrl?: s
    ws.onerror=closed; ws.onclose=closed;
   } catch { setStatus('disconnected'); }
  }, [url, receive, addMessage, joinRoom]);
- useEffect(()=>{ if(ready && configuredUrl && autoConnected.current!==configuredUrl) { autoConnected.current=configuredUrl; updateUrl(configuredUrl); connect(configuredUrl); } },[ready, configuredUrl, connect]);
+ useEffect(()=>{ if(configuredUrl && autoConnected.current!==configuredUrl) { autoConnected.current=configuredUrl; updateUrl(configuredUrl); connect(configuredUrl); } },[configuredUrl, connect]);
  useEffect(()=>{ if(status==='connected') joinRoom(active); },[active,status,joinRoom]);
  const transmit = (event: Record<string, unknown>) => { if (socket.current?.readyState === WebSocket.OPEN) { socket.current.send(JSON.stringify(event)); return true; } return false; };
  const disconnect = () => { const previous = socket.current; socket.current=null; joinedRoom.current=null; previous?.close(); setUsers([]); setData(d=>({...d,matches:[]})); setStatus('disconnected'); };
  const setUrl = (value:string) => { updateUrl(value); if(value.trim()) { setLiveRequested(true); if(status==='demo') { setUsers([]); setData(d=>({...d,matches:[]})); setStatus('disconnected'); } } };
  const enableDemo = () => { if(liveRequested || configuredUrl) return; disconnect(); setData(loadIrcData()); setUsers(demoUsers); setStatus('demo'); };
- return { data, setData, ready, status, users, unread, setUnread, url, setUrl, liveRequested, connect, disconnect, enableDemo, transmit, addMessage };
+ return { data, setData, ready: true, status, users, unread, setUnread, url, setUrl, liveRequested, connect, disconnect, enableDemo, transmit, addMessage };
 }

@@ -11,15 +11,22 @@ function apply(theme) {
   document.documentElement.classList.toggle("light", theme === "light");
 }
 
+function initialTheme() {
+  if (typeof window === "undefined") return "dark";
+  try {
+    const stored = localStorage.getItem(KEY);
+    return stored === "light" || stored === "dark" ? stored : systemTheme();
+  } catch {
+    return systemTheme();
+  }
+}
+
 export default function useIrcTheme() {
-  const [theme, setTheme] = useState("dark");
+  const [theme, setTheme] = useState(initialTheme);
 
   useEffect(() => {
-    const stored = localStorage.getItem(KEY);
-    const initial = stored === "light" || stored === "dark" ? stored : systemTheme();
-    setTheme(initial);
-    apply(initial);
-  }, []);
+    apply(theme);
+  }, [theme]);
 
   // Järjestelmän teeman muutos vaikuttaa vain, jos omaa valintaa ei ole tehty.
   useEffect(() => {

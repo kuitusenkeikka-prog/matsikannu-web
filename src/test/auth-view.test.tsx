@@ -46,6 +46,9 @@ describe('Matsikannun tilinäkymä', () => {
       'href',
       '/esittely',
     );
+    expect(screen.getByRole('region', { name: 'Pikakatsaus Matsikannuun' }))
+      .toHaveTextContent('#matsi');
+    expect(screen.getByRole('link', { name: 'Avaa chat vieraana' })).toHaveAttribute('href', '/');
 
     fireEvent.click(screen.getByRole('tab', { name: 'Luo tili' }));
     expect(screen.getByRole('heading', { name: 'Luo oma tili' })).toBeInTheDocument();
@@ -108,6 +111,11 @@ describe('Matsikannun tilinäkymä', () => {
     expect(
       screen.getByText('Steamilla voi kirjautua olemassa olevalle tilille tai luoda uuden.'),
     ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Luo tili' }));
+    expect(screen.getByRole('link', { name: 'Kirjaudu Steamilla' })).toHaveAttribute(
+      'href',
+      expect.stringMatching(/\/api\/auth\/steam$/),
+    );
   });
 
   it('shows Steam linking status and an attach action for an authenticated account', async () => {

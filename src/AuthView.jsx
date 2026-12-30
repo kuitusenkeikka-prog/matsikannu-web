@@ -205,6 +205,35 @@ export default function AuthView() {
               Steam on valinnainen
             </span>
           </div>
+          <section
+            aria-label="Pikakatsaus Matsikannuun"
+            className="mt-7 rounded-2xl border border-white/10 bg-white/[0.025] p-4"
+          >
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+              <Gamepad2 className="h-4 w-4 text-teal-200" />
+              Pelikanavat ja matsit odottavat
+            </div>
+            <div className="mt-3 flex flex-wrap gap-1.5">
+              {["#matsi", "#cs2", "#lol", "#retro"].map((channel) => (
+                <span
+                  key={channel}
+                  className="rounded-full border border-teal-300/15 bg-teal-300/[0.05] px-2.5 py-1 font-mono text-[10px] text-teal-100"
+                >
+                  {channel}
+                </span>
+              ))}
+            </div>
+            <p className="mt-3 text-xs leading-5 text-slate-400">
+              Avaa chat ja pelipooli suoraan vieraana — tiliä ei tarvita.
+            </p>
+            <a
+              href="/"
+              className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold text-teal-200 hover:text-teal-100"
+            >
+              Avaa chat vieraana
+              <ArrowRight className="h-3.5 w-3.5" />
+            </a>
+          </section>
         </div>
 
         <section
